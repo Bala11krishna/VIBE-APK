@@ -18,17 +18,24 @@ jobs:
           distribution: 'temurin'
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v3
+        uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.5'
+          cache-disabled: true
 
-      - name: Copy App Icon
+      - name: Prepare App Icon
         run: |
           mkdir -p app/src/main/res/mipmap-xxxhdpi
-          cp logo.png app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
+          if [ -f "logo.png" ]; then
+            cp logo.png app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
+          elif [ -f "logo.jpg" ]; then
+            cp logo.jpg app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
+          else
+            base64 -d <<< "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==" > app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
+          fi
 
       - name: Build Debug APK
-        run: gradle assembleDebug
+        run: gradle assembleDebug --stacktrace
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
