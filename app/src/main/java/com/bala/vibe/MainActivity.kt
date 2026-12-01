@@ -3,9 +3,11 @@ package com.bala.vibe
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import android.webkit.*
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -27,6 +29,14 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        // పైన ఉన్న అదనపు టైటిల్ బార్ (ActionBar) పూర్తిగా తొలగించడానికి
+        supportActionBar?.hide()
+
+        // Status Bar & Navigation Bar కలర్స్ మన యాప్ బ్యాక్‌గ్రౌండ్ (#06090E) తో కలిసేలా
+        window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+        window.statusBarColor = Color.parseColor("#06090E")
+        window.navigationBarColor = Color.parseColor("#06090E")
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                 requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 10)
@@ -34,6 +44,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         webView = WebView(this)
+        webView.setBackgroundColor(Color.parseColor("#06090E"))
         setContentView(webView)
 
         webView.settings.apply {
@@ -49,8 +60,8 @@ class MainActivity : AppCompatActivity() {
         MediaPlaybackService.onMediaAction = { cmd ->
             runOnUiThread {
                 val js = when (cmd) {
-                    "play" -> "document.querySelector('audio,video')?.play();"
-                    "pause" -> "document.querySelector('audio,video')?.pause();"
+                    "play" -> "if(typeof activeMedia!=='undefined'){activeMedia.play();}else{document.getElementById('playBtn')?.click();}"
+                    "pause" -> "if(typeof activeMedia!=='undefined'){activeMedia.pause();}else{document.getElementById('playBtn')?.click();}"
                     "next" -> "document.getElementById('nextBtn')?.click();"
                     "prev" -> "document.getElementById('prevBtn')?.click();"
                     else -> ""
@@ -67,15 +78,17 @@ class MainActivity : AppCompatActivity() {
                         if (window._vibeHooked) return;
                         window._vibeHooked = true;
                         function syncMedia() {
-                            const m = document.querySelector('audio, video');
-                            if (!m) return;
-                            const titleEl = document.querySelector('#songTitle, #trackTitle, .song-title, h2, h3');
-                            const title = (navigator.mediaSession?.metadata?.title) || (titleEl ? titleEl.innerText.trim() : 'VIBE Media');
-                            AndroidVibe.updatePlayback(title, 'VIBE Player', !m.paused);
+                            const m = (typeof activeMedia !== 'undefined' && activeMedia) ? activeMedia : document.querySelector('audio, video');
+                            if (!m || !m.src) return;
+                            const titleEl = document.getElementById('songTitle');
+                            const subEl = document.getElementById('songSub');
+                            const title = (titleEl && titleEl.innerText !== 'No Song Selected') ? titleEl.innerText.trim() : 'VIBE Media';
+                            const artist = subEl ? subEl.innerText.trim() : 'VIBE Music';
+                            AndroidVibe.updatePlayback(title, artist, !m.paused);
                         }
                         document.addEventListener('play', syncMedia, true);
                         document.addEventListener('pause', syncMedia, true);
-                        setInterval(syncMedia, 2000);
+                        setInterval(syncMedia, 1500);
                     })();
                 """.trimIndent()
                 view?.evaluateJavascript(hookJs, null)
@@ -115,6 +128,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         if (webView.canGoBack()) webView.goBack() else moveTaskToBack(true)
     }
