@@ -1,12 +1,10 @@
 package com.bala.vibe
 
 import android.app.*
-import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.IBinder
-import android.os.PowerManager
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
@@ -27,14 +25,10 @@ class MediaPlaybackService : Service() {
     }
 
     private lateinit var mediaSession: MediaSessionCompat
-    private var wakeLock: PowerManager.WakeLock? = null
 
     override fun onCreate() {
         super.onCreate()
         createChannel()
-
-        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "VIBE::PlaybackWakeLock")
 
         mediaSession = MediaSessionCompat(this, "VibeMediaSession").apply {
             setFlags(
@@ -70,7 +64,10 @@ class MediaPlaybackService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        MediaButtonReceiver.handleIntent(mediaSession, intent)
+        try {
+            MediaButtonReceiver.handleIntent(mediaSession, intent)
+        } catch (e: Exception) {}
+
         when (intent?.action) {
             ACTION_PREV -> onMediaAction?.invoke("prev")
             ACTION_PLAY_PAUSE -> onMediaAction?.invoke("toggle")
@@ -81,11 +78,6 @@ class MediaPlaybackService : Service() {
                 val isPlaying = intent.getBooleanExtra("isPlaying", false)
                 val position = intent.getLongExtra("position", 0L)
                 val duration = intent.getLongExtra("duration", 0L)
-                if (isPlaying) {
-                    if (wakeLock?.isHeld == false) wakeLock?.acquire(60 * 60 * 1000L)
-                } else {
-                    if (wakeLock?.isHeld == true) wakeLock?.release()
-                }
                 updateNotification(title, artist, isPlaying, position, duration)
             }
         }
@@ -183,7 +175,6 @@ class MediaPlaybackService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
-        if (wakeLock?.isHeld == true) wakeLock?.release()
         mediaSession.release()
         super.onDestroy()
     }
