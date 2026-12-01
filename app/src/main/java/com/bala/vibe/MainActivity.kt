@@ -29,10 +29,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // పైన ఉన్న అదనపు టైటిల్ బార్ (ActionBar) పూర్తిగా తొలగించడానికి
         supportActionBar?.hide()
-
-        // Status Bar & Navigation Bar కలర్స్ మన యాప్ బ్యాక్‌గ్రౌండ్ (#06090E) తో కలిసేలా
         window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
         window.statusBarColor = Color.parseColor("#06090E")
         window.navigationBarColor = Color.parseColor("#06090E")
@@ -59,11 +56,14 @@ class MainActivity : AppCompatActivity() {
 
         MediaPlaybackService.onMediaAction = { cmd ->
             runOnUiThread {
+                webView.onResume()
+                webView.resumeTimers()
                 val js = when (cmd) {
-                    "play" -> "if(typeof activeMedia!=='undefined'){activeMedia.play();}else{document.getElementById('playBtn')?.click();}"
-                    "pause" -> "if(typeof activeMedia!=='undefined'){activeMedia.pause();}else{document.getElementById('playBtn')?.click();}"
-                    "next" -> "document.getElementById('nextBtn')?.click();"
-                    "prev" -> "document.getElementById('prevBtn')?.click();"
+                    "play" -> "if(typeof activeMedia!=='undefined'){activeMedia.play();setPlayIcons(true);}else{document.getElementById('playBtn')?.click();}"
+                    "pause" -> "if(typeof activeMedia!=='undefined'){activeMedia.pause();setPlayIcons(false);}else{document.getElementById('playBtn')?.click();}"
+                    "toggle" -> "if(typeof togglePlay==='function'){togglePlay();}else{document.getElementById('playBtn')?.click();}"
+                    "next" -> "if(typeof nextSong==='function'){nextSong();}else{document.getElementById('nextBtn')?.click();}"
+                    "prev" -> "if(typeof prevSong==='function'){prevSong();}else{document.getElementById('prevBtn')?.click();}"
                     else -> ""
                 }
                 if (js.isNotEmpty()) webView.evaluateJavascript(js, null)
@@ -84,11 +84,14 @@ class MainActivity : AppCompatActivity() {
                             const subEl = document.getElementById('songSub');
                             const title = (titleEl && titleEl.innerText !== 'No Song Selected') ? titleEl.innerText.trim() : 'VIBE Media';
                             const artist = subEl ? subEl.innerText.trim() : 'VIBE Music';
-                            AndroidVibe.updatePlayback(title, artist, !m.paused);
+                            const dur = (m.duration && !isNaN(m.duration) && isFinite(m.duration)) ? Math.floor(m.duration * 1000) : 0;
+                            const pos = (m.currentTime && !isNaN(m.currentTime)) ? Math.floor(m.currentTime * 1000) : 0;
+                            AndroidVibe.updatePlayback(title, artist, !m.paused, pos, dur);
                         }
                         document.addEventListener('play', syncMedia, true);
                         document.addEventListener('pause', syncMedia, true);
-                        setInterval(syncMedia, 1500);
+                        document.addEventListener('loadedmetadata', syncMedia, true);
+                        setInterval(syncMedia, 1000);
                     })();
                 """.trimIndent()
                 view?.evaluateJavascript(hookJs, null)
@@ -115,14 +118,29 @@ class MainActivity : AppCompatActivity() {
         webView.loadUrl("https://bala11krishna.github.io/VIBE/")
     }
 
+    // స్క్రీన్ లాక్ అయినప్పుడు కూడా WebView ఆగిపోకుండా
+    override fun onPause() {
+        super.onPause()
+        webView.onResume()
+        webView.resumeTimers()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        webView.onResume()
+        webView.resumeTimers()
+    }
+
     inner class VibeBridge {
         @JavascriptInterface
-        fun updatePlayback(title: String, artist: String, isPlaying: Boolean) {
+        fun updatePlayback(title: String, artist: String, isPlaying: Boolean, position: Long, duration: Long) {
             val intent = Intent(this@MainActivity, MediaPlaybackService::class.java).apply {
                 action = MediaPlaybackService.ACTION_UPDATE
                 putExtra("title", title)
                 putExtra("artist", artist)
                 putExtra("isPlaying", isPlaying)
+                putExtra("position", position)
+                putExtra("duration", duration)
             }
             ContextCompat.startForegroundService(this@MainActivity, intent)
         }
