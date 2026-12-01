@@ -56,8 +56,6 @@ class MainActivity : AppCompatActivity() {
 
         MediaPlaybackService.onMediaAction = { cmd ->
             runOnUiThread {
-                webView.onResume()
-                webView.resumeTimers()
                 val js = when (cmd) {
                     "play" -> "if(typeof activeMedia!=='undefined'){activeMedia.play();setPlayIcons(true);}else{document.getElementById('playBtn')?.click();}"
                     "pause" -> "if(typeof activeMedia!=='undefined'){activeMedia.pause();setPlayIcons(false);}else{document.getElementById('playBtn')?.click();}"
@@ -78,20 +76,21 @@ class MainActivity : AppCompatActivity() {
                         if (window._vibeHooked) return;
                         window._vibeHooked = true;
                         function syncMedia() {
-                            const m = (typeof activeMedia !== 'undefined' && activeMedia) ? activeMedia : document.querySelector('audio, video');
-                            if (!m || !m.src) return;
-                            const titleEl = document.getElementById('songTitle');
-                            const subEl = document.getElementById('songSub');
-                            const title = (titleEl && titleEl.innerText !== 'No Song Selected') ? titleEl.innerText.trim() : 'VIBE Media';
-                            const artist = subEl ? subEl.innerText.trim() : 'VIBE Music';
-                            const dur = (m.duration && !isNaN(m.duration) && isFinite(m.duration)) ? Math.floor(m.duration * 1000) : 0;
-                            const pos = (m.currentTime && !isNaN(m.currentTime)) ? Math.floor(m.currentTime * 1000) : 0;
-                            AndroidVibe.updatePlayback(title, artist, !m.paused, pos, dur);
+                            try {
+                                const m = (typeof activeMedia !== 'undefined' && activeMedia) ? activeMedia : document.querySelector('audio, video');
+                                if (!m || !m.src) return;
+                                const titleEl = document.getElementById('songTitle');
+                                const subEl = document.getElementById('songSub');
+                                const title = (titleEl && titleEl.innerText !== 'No Song Selected') ? titleEl.innerText.trim() : 'VIBE Media';
+                                const artist = subEl ? subEl.innerText.trim() : 'VIBE Music';
+                                const dur = (m.duration && !isNaN(m.duration) && isFinite(m.duration)) ? Math.floor(m.duration * 1000) : 0;
+                                const pos = (m.currentTime && !isNaN(m.currentTime)) ? Math.floor(m.currentTime * 1000) : 0;
+                                AndroidVibe.updatePlayback(title, artist, !m.paused, pos, dur);
+                            } catch(e) {}
                         }
                         document.addEventListener('play', syncMedia, true);
                         document.addEventListener('pause', syncMedia, true);
-                        document.addEventListener('loadedmetadata', syncMedia, true);
-                        setInterval(syncMedia, 1000);
+                        setInterval(syncMedia, 1500);
                     })();
                 """.trimIndent()
                 view?.evaluateJavascript(hookJs, null)
@@ -118,31 +117,22 @@ class MainActivity : AppCompatActivity() {
         webView.loadUrl("https://bala11krishna.github.io/VIBE/")
     }
 
-    // స్క్రీన్ లాక్ అయినప్పుడు కూడా WebView ఆగిపోకుండా
-    override fun onPause() {
-        super.onPause()
-        webView.onResume()
-        webView.resumeTimers()
-    }
-
-    override fun onStop() {
-        super.onStop()
-        webView.onResume()
-        webView.resumeTimers()
-    }
-
     inner class VibeBridge {
         @JavascriptInterface
         fun updatePlayback(title: String, artist: String, isPlaying: Boolean, position: Long, duration: Long) {
-            val intent = Intent(this@MainActivity, MediaPlaybackService::class.java).apply {
-                action = MediaPlaybackService.ACTION_UPDATE
-                putExtra("title", title)
-                putExtra("artist", artist)
-                putExtra("isPlaying", isPlaying)
-                putExtra("position", position)
-                putExtra("duration", duration)
+            try {
+                val intent = Intent(this@MainActivity, MediaPlaybackService::class.java).apply {
+                    action = MediaPlaybackService.ACTION_UPDATE
+                    putExtra("title", title)
+                    putExtra("artist", artist)
+                    putExtra("isPlaying", isPlaying)
+                    putExtra("position", position)
+                    putExtra("duration", duration)
+                }
+                ContextCompat.startForegroundService(this@MainActivity, intent)
+            } catch (e: Exception) {
+                e.printStackTrace()
             }
-            ContextCompat.startForegroundService(this@MainActivity, intent)
         }
     }
 
