@@ -11,19 +11,31 @@ android {
         applicationId "com.bala.vibe"
         minSdk 24
         targetSdk 34
-        versionCode 1
-        versionName "1.0"
+        versionCode (System.getenv("GITHUB_RUN_NUMBER")?.toInteger() ?: 1)
+        versionName "1.0.${System.getenv("GITHUB_RUN_NUMBER") ?: 1}"
+    }
+
+    signingConfigs {
+        release {
+            storeFile file("../vibe-release.jks")
+            storePassword "vibe1234"
+            keyAlias "vibe"
+            keyPassword "vibe1234"
+        }
     }
 
     buildTypes {
         release {
             minifyEnabled false
+            signingConfig signingConfigs.release
         }
     }
+
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
+
     kotlinOptions {
         jvmTarget = '17'
     }
