@@ -19,6 +19,11 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.4'
+
       - name: Generate Consistent Signing Key
         run: |
           keytool -genkeypair -v -keystore vibe-release.jks -alias vibe -keyalg RSA -keysize 2048 -validity 10000 -storepass vibe1234 -keypass vibe1234 -dname "CN=VIBE, OU=App, O=Bala, L=City, S=State, C=IN"
@@ -26,9 +31,7 @@ jobs:
       - name: Build Signed APK
         env:
           GITHUB_RUN_NUMBER: ${{ github.run_number }}
-        run: |
-          chmod +x ./gradlew
-          ./gradlew assembleRelease
+        run: gradle assembleRelease
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
