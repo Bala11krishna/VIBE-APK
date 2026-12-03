@@ -19,6 +19,19 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
+      - name: Setup App Icon from logo.png
+        run: |
+          mkdir -p app/src/main/res/mipmap-xxxhdpi
+          mkdir -p app/src/main/res/mipmap-xxhdpi
+          mkdir -p app/src/main/res/mipmap-xhdpi
+          mkdir -p app/src/main/res/mipmap-hdpi
+          mkdir -p app/src/main/res/mipmap-mdpi
+          cp logo.png app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
+          cp logo.png app/src/main/res/mipmap-xxhdpi/ic_launcher.png
+          cp logo.png app/src/main/res/mipmap-xhdpi/ic_launcher.png
+          cp logo.png app/src/main/res/mipmap-hdpi/ic_launcher.png
+          cp logo.png app/src/main/res/mipmap-mdpi/ic_launcher.png
+
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
