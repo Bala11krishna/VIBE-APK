@@ -10,7 +10,6 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.provider.Settings
-import android.util.Base64
 import android.view.WindowManager
 import android.webkit.*
 import android.widget.Toast
@@ -21,6 +20,7 @@ import androidx.core.content.FileProvider
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -31,6 +31,9 @@ class MainActivity : AppCompatActivity() {
     private var pendingIncomingUri: Uri? = null
     private var isPageReady = false
     private var pendingApkFile: File? = null
+
+    private var activeExternalUri: Uri? = null
+    private var activeExternalMime: String = "video/mp4"
 
     private val fileChooserLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -118,6 +121,81 @@ class MainActivity : AppCompatActivity() {
         }
 
         webView.webViewClient = object : WebViewClient() {
+
+            // Stream large local Open-With audio/video files directly without loading into RAM
+            override fun shouldInterceptRequest(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): WebResourceResponse? {
+                val reqUrl = request?.url?.toString() ?: return super.shouldInterceptRequest(view, request)
+                if (reqUrl.startsWith("https://bala11krishna.github.io/VIBE/__vibe_external_media__")) {
+                    val uri = activeExternalUri ?: return null
+                    return try {
+                        var totalSize = -1L
+                        contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
+                            val idx = c.getColumnIndex(OpenableColumns.SIZE)
+                            if (idx != -1 && c.moveToFirst() && !c.isNull(idx)) {
+                                totalSize = c.getLong(idx)
+                            }
+                        }
+
+                        val rawStream: InputStream = contentResolver.openInputStream(uri) ?: return null
+                        val rangeHeader = request.requestHeaders?.entries
+                            ?.firstOrNull { it.key.equals("Range", ignoreCase = true) }?.value
+
+                        if (rangeHeader != null && rangeHeader.startsWith("bytes=") && totalSize > 0) {
+                            val parts = rangeHeader.removePrefix("bytes=").split("-")
+                            val start = parts[0].toLongOrNull() ?: 0L
+                            val end = if (parts.size > 1 && parts[1].isNotEmpty()) {
+                                (parts[1].toLongOrNull() ?: (totalSize - 1)).coerceAtMost(totalSize - 1)
+                            } else {
+                                totalSize - 1
+                            }
+
+                            var skipped = 0L
+                            while (skipped < start) {
+                                val s = rawStream.skip(start - skipped)
+                                if (s <= 0) break
+                                skipped += s
+                            }
+
+                            val contentLength = (end - start + 1).coerceAtLeast(0L)
+                            val headers = HashMap<String, String>()
+                            headers["Accept-Ranges"] = "bytes"
+                            headers["Content-Range"] = "bytes $start-$end/$totalSize"
+                            headers["Content-Length"] = contentLength.toString()
+
+                            WebResourceResponse(
+                                activeExternalMime,
+                                null,
+                                206,
+                                "Partial Content",
+                                headers,
+                                rawStream
+                            )
+                        } else {
+                            val headers = HashMap<String, String>()
+                            headers["Accept-Ranges"] = "bytes"
+                            if (totalSize > 0) {
+                                headers["Content-Length"] = totalSize.toString()
+                            }
+                            WebResourceResponse(
+                                activeExternalMime,
+                                null,
+                                200,
+                                "OK",
+                                headers,
+                                rawStream
+                            )
+                        }
+                    } catch (e: Exception) {
+                        e.printStackTrace()
+                        null
+                    }
+                }
+                return super.shouldInterceptRequest(view, request)
+            }
+
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 isPageReady = true
@@ -174,7 +252,6 @@ class MainActivity : AppCompatActivity() {
         checkForAppUpdate()
     }
 
-    /* Check GitHub Releases for newer VIBE-APK build */
     private fun checkForAppUpdate() {
         Thread {
             try {
@@ -202,7 +279,7 @@ class MainActivity : AppCompatActivity() {
 
                 val body = conn.inputStream.bufferedReader().use { it.readText() }
                 val json = JSONObject(body)
-                val tagName = json.optString("tag_name", "") // e.g., "v1.0.28"
+                val tagName = json.optString("tag_name", "")
                 val remoteCode = tagName.substringAfterLast(".").toIntOrNull() ?: return@Thread
 
                 if (remoteCode > currentCode) {
@@ -232,7 +309,6 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             } catch (e: Exception) {
-                // Silent fail when offline or private repo
             }
         }.start()
     }
@@ -318,44 +394,37 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun playExternalMediaUri(uri: Uri) {
-        Thread {
-            try {
-                val mimeType = contentResolver.getType(uri) ?: "audio/mpeg"
-                var fileName = "External Media"
-                contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-                    val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                    if (nameIndex != -1 && cursor.moveToFirst()) {
-                        fileName = cursor.getString(nameIndex) ?: fileName
-                    }
+        try {
+            val mimeType = contentResolver.getType(uri) ?: "video/mp4"
+            var fileName = "External Media"
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (nameIndex != -1 && cursor.moveToFirst()) {
+                    fileName = cursor.getString(nameIndex) ?: fileName
                 }
-                val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@Thread
-                val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
-                val safeName = JSONObject.quote(fileName)
-                val safeMime = JSONObject.quote(mimeType)
-
-                runOnUiThread {
-                    val js = """
-                        (function() {
-                            try {
-                                var byteChars = atob("$b64");
-                                var byteNumbers = new Array(byteChars.length);
-                                for (var i = 0; i < byteChars.length; i++) {
-                                    byteNumbers[i] = byteChars.charCodeAt(i);
-                                }
-                                var byteArray = new Uint8Array(byteNumbers);
-                                var file = new File([byteArray], $safeName, { type: $safeMime });
-                                if (typeof playTempMediaFile === 'function') {
-                                    playTempMediaFile(file);
-                                }
-                            } catch(e) {}
-                        })();
-                    """.trimIndent()
-                    webView.evaluateJavascript(js, null)
-                }
-            } catch (e: Exception) {
-                e.printStackTrace()
             }
-        }.start()
+
+            activeExternalUri = uri
+            activeExternalMime = mimeType
+
+            val streamUrl = "https://bala11krishna.github.io/VIBE/__vibe_external_media__?t=${System.currentTimeMillis()}"
+            val safeUrl = JSONObject.quote(streamUrl)
+            val safeName = JSONObject.quote(fileName)
+            val safeMime = JSONObject.quote(mimeType)
+
+            val js = """
+                (function() {
+                    try {
+                        if (typeof playExternalStream === 'function') {
+                            playExternalStream($safeUrl, $safeName, $safeMime);
+                        }
+                    } catch(e) {}
+                })();
+            """.trimIndent()
+            webView.evaluateJavascript(js, null)
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
     }
 
     inner class VibeBridge {
