@@ -35,11 +35,13 @@ class MediaPlaybackService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
 
     private var currentlyPlaying = false
+    private var hasAudioFocus = false
     private var resumeOnFocusGain = false
 
     private val audioFocusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
         when (focusChange) {
             AudioManager.AUDIOFOCUS_GAIN -> {
+                hasAudioFocus = true
                 if (resumeOnFocusGain) {
                     resumeOnFocusGain = false
                     onMediaAction?.invoke("play")
@@ -47,12 +49,14 @@ class MediaPlaybackService : Service() {
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                hasAudioFocus = false
                 if (currentlyPlaying) {
                     resumeOnFocusGain = true
                     onMediaAction?.invoke("pause")
                 }
             }
             AudioManager.AUDIOFOCUS_LOSS -> {
+                hasAudioFocus = false
                 resumeOnFocusGain = false
                 if (currentlyPlaying) {
                     onMediaAction?.invoke("pause")
@@ -78,12 +82,15 @@ class MediaPlaybackService : Service() {
             )
             setCallback(object : MediaSessionCompat.Callback() {
                 override fun onPlay() {
-                    requestAudioFocus()
+                    ensureAudioFocus()
                     onMediaAction?.invoke("play")
                 }
                 override fun onPause() {
-                    resumeOnFocusGain = false
-                    onMediaAction?.invoke("pause")
+                    // Only pause if user explicitly pressed notification/headset pause
+                    if (currentlyPlaying) {
+                        resumeOnFocusGain = false
+                        onMediaAction?.invoke("pause")
+                    }
                 }
                 override fun onSkipToNext() { onMediaAction?.invoke("next") }
                 override fun onSkipToPrevious() { onMediaAction?.invoke("prev") }
@@ -97,7 +104,7 @@ class MediaPlaybackService : Service() {
                     if (ke != null && ke.action == KeyEvent.ACTION_DOWN) {
                         when (ke.keyCode) {
                             KeyEvent.KEYCODE_MEDIA_PLAY -> {
-                                requestAudioFocus()
+                                ensureAudioFocus()
                                 onMediaAction?.invoke("play")
                                 return true
                             }
@@ -107,7 +114,7 @@ class MediaPlaybackService : Service() {
                                 return true
                             }
                             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_HEADSETHOOK -> {
-                                if (!currentlyPlaying) requestAudioFocus() else resumeOnFocusGain = false
+                                if (!currentlyPlaying) ensureAudioFocus() else resumeOnFocusGain = false
                                 onMediaAction?.invoke("toggle")
                                 return true
                             }
@@ -122,9 +129,10 @@ class MediaPlaybackService : Service() {
         }
     }
 
-    private fun requestAudioFocus(): Boolean {
-        return try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+    private fun ensureAudioFocus() {
+        if (hasAudioFocus) return
+        try {
+            val res = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 if (audioFocusRequest == null) {
                     val attrs = AudioAttributes.Builder()
                         .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -136,25 +144,26 @@ class MediaPlaybackService : Service() {
                         .setOnAudioFocusChangeListener(audioFocusChangeListener)
                         .build()
                 }
-                audioManager.requestAudioFocus(audioFocusRequest!!) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+                audioManager.requestAudioFocus(audioFocusRequest!!)
             } else {
                 @Suppress("DEPRECATION")
                 audioManager.requestAudioFocus(
                     audioFocusChangeListener,
                     AudioManager.STREAM_MUSIC,
                     AudioManager.AUDIOFOCUS_GAIN
-                ) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+                )
             }
-        } catch (e: Exception) {
-            false
-        }
+            if (res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+                hasAudioFocus = true
+            }
+        } catch (e: Exception) {}
     }
 
     private fun updateWakeLock(isPlaying: Boolean) {
         try {
             if (isPlaying) {
                 if (wakeLock?.isHeld == false) {
-                    wakeLock?.acquire(6 * 60 * 60 * 1000L) // Max 6 hours safety timeout
+                    wakeLock?.acquire(6 * 60 * 60 * 1000L)
                 }
             } else {
                 if (wakeLock?.isHeld == true) {
@@ -165,14 +174,17 @@ class MediaPlaybackService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        try {
-            MediaButtonReceiver.handleIntent(mediaSession, intent)
-        } catch (e: Exception) {}
+        val act = intent?.action
+        if (act != ACTION_UPDATE) {
+            try {
+                MediaButtonReceiver.handleIntent(mediaSession, intent)
+            } catch (e: Exception) {}
+        }
 
-        when (intent?.action) {
+        when (act) {
             ACTION_PREV -> onMediaAction?.invoke("prev")
             ACTION_PLAY_PAUSE -> {
-                if (!currentlyPlaying) requestAudioFocus() else resumeOnFocusGain = false
+                if (!currentlyPlaying) ensureAudioFocus() else resumeOnFocusGain = false
                 onMediaAction?.invoke("toggle")
             }
             ACTION_NEXT -> onMediaAction?.invoke("next")
@@ -183,8 +195,8 @@ class MediaPlaybackService : Service() {
                 val position = intent.getLongExtra("position", 0L)
                 val duration = intent.getLongExtra("duration", 0L)
 
-                if (isPlaying && !currentlyPlaying) {
-                    requestAudioFocus()
+                if (isPlaying) {
+                    ensureAudioFocus()
                 }
                 currentlyPlaying = isPlaying
                 updateWakeLock(isPlaying)
@@ -294,6 +306,7 @@ class MediaPlaybackService : Service() {
                 audioManager.abandonAudioFocus(audioFocusChangeListener)
             }
         } catch (e: Exception) {}
+        hasAudioFocus = false
         mediaSession.release()
         super.onDestroy()
     }
