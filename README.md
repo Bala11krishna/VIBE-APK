@@ -19,7 +19,7 @@ Vibe-apk
 ## 2. Repository 1: `VIBE` (Web UI & Player Logic)
 * **Live URL:** `https://bala11krishna.github.io/VIBE/`
 * **Files:**
-  * `index.html`: Single-file HTML/CSS/JS media player featuring dark theme (`#06090E`), rotating disc UI, custom playlist management, full-cycle smart shuffle, audio/video playback, **A–Z natural alphabetical sorting** (`localeCompare`), **jsDelivr CDN fast streaming** (`toFastCdnUrl` with automatic GitHub Raw fallback), **background Next-Song pre-loading** (`#nextPreloader`), and GitHub API auto-rename/sync.
+  * `index.html`: Single-file HTML/CSS/JS media player featuring dark theme (`#06090E`), rotating disc UI, custom playlist management, full-cycle smart shuffle, audio/video playback, **A–Z natural alphabetical sorting** (`localeCompare`), **jsDelivr CDN fast streaming** (`toFastCdnUrl` with smooth `switchToRawFallback()` to GitHub Raw, `Buffering...` loading indicator, `AbortError` handling, and automatic subtitle reset on `onplay`), **background Next-Song pre-loading** (`#nextPreloader`), and GitHub API auto-rename/sync.
   * `logo.png`: Internal app logo (displayed inside the top-left badge and rotating player disc; also supports runtime local gallery override).
 * **Critical DOM IDs & JS Functions (Required by Android Bridge):**
   * **DOM Elements:** `#songTitle` (default `"No Song Selected"`), `#songSub` (artist/subtitle), `#playBtn`, `#nextBtn`, `#prevBtn`.
