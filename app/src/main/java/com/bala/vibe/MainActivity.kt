@@ -1,6 +1,7 @@
 package com.bala.vibe
 
 import android.Manifest
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -8,13 +9,20 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.provider.Settings
 import android.util.Base64
 import android.view.WindowManager
 import android.webkit.*
+import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
 
 class MainActivity : AppCompatActivity() {
 
@@ -22,6 +30,7 @@ class MainActivity : AppCompatActivity() {
     private var fileUploadCallback: ValueCallback<Array<Uri>>? = null
     private var pendingIncomingUri: Uri? = null
     private var isPageReady = false
+    private var pendingApkFile: File? = null
 
     private val fileChooserLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -29,6 +38,16 @@ class MainActivity : AppCompatActivity() {
         val results = WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data)
         fileUploadCallback?.onReceiveValue(results)
         fileUploadCallback = null
+    }
+
+    private val unknownSourcesLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        pendingApkFile?.let { file ->
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && packageManager.canRequestPackageInstalls()) {
+                launchApkInstaller(file)
+            }
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -61,7 +80,6 @@ class MainActivity : AppCompatActivity() {
 
         MediaPlaybackService.onMediaAction = { cmd ->
             runOnUiThread {
-                // Wake up WebView JS timers in background so Notification & Call-End Play works instantly
                 webView.onResume()
                 webView.resumeTimers()
 
@@ -153,6 +171,133 @@ class MainActivity : AppCompatActivity() {
 
         handleIncomingIntent(intent)
         webView.loadUrl("https://bala11krishna.github.io/VIBE/")
+        checkForAppUpdate()
+    }
+
+    /* Check GitHub Releases for newer VIBE-APK build */
+    private fun checkForAppUpdate() {
+        Thread {
+            try {
+                val pInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0))
+                } else {
+                    @Suppress("DEPRECATION")
+                    packageManager.getPackageInfo(packageName, 0)
+                }
+                val currentCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    pInfo.longVersionCode.toInt()
+                } else {
+                    @Suppress("DEPRECATION")
+                    pInfo.versionCode
+                }
+
+                val apiUrl = URL("https://api.github.com/repos/Bala11krishna/VIBE-APK/releases/latest")
+                val conn = (apiUrl.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    setRequestProperty("Accept", "application/vnd.github.v3+json")
+                    connectTimeout = 8000
+                    readTimeout = 8000
+                }
+                if (conn.responseCode != 200) return@Thread
+
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                val json = JSONObject(body)
+                val tagName = json.optString("tag_name", "") // e.g., "v1.0.28"
+                val remoteCode = tagName.substringAfterLast(".").toIntOrNull() ?: return@Thread
+
+                if (remoteCode > currentCode) {
+                    val assets = json.optJSONArray("assets") ?: return@Thread
+                    var apkUrl = ""
+                    for (i in 0 until assets.length()) {
+                        val asset = assets.getJSONObject(i)
+                        val name = asset.optString("name", "")
+                        if (name.endsWith(".apk")) {
+                            apkUrl = asset.optString("browser_download_url", "")
+                            break
+                        }
+                    }
+                    if (apkUrl.isNotEmpty()) {
+                        runOnUiThread {
+                            if (!isFinishing) {
+                                AlertDialog.Builder(this)
+                                    .setTitle("🚀 Update Available ($tagName)")
+                                    .setMessage("A newer build of VIBE is ready. Tap Update Now to download and install directly.")
+                                    .setPositiveButton("Update Now") { _, _ ->
+                                        downloadAndInstallApk(apkUrl, tagName)
+                                    }
+                                    .setNegativeButton("Later", null)
+                                    .show()
+                            }
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                // Silent fail when offline or private repo
+            }
+        }.start()
+    }
+
+    private fun downloadAndInstallApk(apkUrl: String, tagName: String) {
+        Toast.makeText(this, "Downloading VIBE $tagName...", Toast.LENGTH_LONG).show()
+        Thread {
+            try {
+                val outFile = File(cacheDir, "VIBE-update.apk")
+                if (outFile.exists()) outFile.delete()
+
+                var currentUrl = apkUrl
+                var conn: HttpURLConnection
+                var redirects = 0
+                while (true) {
+                    conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                        instanceFollowRedirects = false
+                        connectTimeout = 15000
+                        readTimeout = 30000
+                    }
+                    val code = conn.responseCode
+                    if (code in 301..308 && redirects < 5) {
+                        currentUrl = conn.getHeaderField("Location") ?: break
+                        redirects++
+                    } else break
+                }
+
+                conn.inputStream.use { input ->
+                    FileOutputStream(outFile).use { output ->
+                        input.copyTo(output)
+                    }
+                }
+
+                runOnUiThread {
+                    pendingApkFile = outFile
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
+                        Toast.makeText(this, "Allow 'Install unknown apps' for VIBE", Toast.LENGTH_LONG).show()
+                        val settingsIntent = Intent(
+                            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            Uri.parse("package:$packageName")
+                        )
+                        unknownSourcesLauncher.launch(settingsIntent)
+                    } else {
+                        launchApkInstaller(outFile)
+                    }
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    Toast.makeText(this, "Update download failed. Try again.", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }.start()
+    }
+
+    private fun launchApkInstaller(apkFile: File) {
+        try {
+            val apkUri = FileProvider.getUriForFile(this, "$packageName.fileprovider", apkFile)
+            val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(apkUri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(installIntent)
+        } catch (e: Exception) {
+            Toast.makeText(this, "Could not launch installer.", Toast.LENGTH_SHORT).show()
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
