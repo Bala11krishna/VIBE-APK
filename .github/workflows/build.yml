@@ -5,6 +5,9 @@ on:
     branches: [ "main" ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -37,17 +40,39 @@ jobs:
         with:
           gradle-version: '8.4'
 
-      - name: Generate Consistent Signing Key
+      - name: Ensure Persistent Signing Key
         run: |
-          keytool -genkeypair -v -keystore vibe-release.jks -alias vibe -keyalg RSA -keysize 2048 -validity 10000 -storepass vibe1234 -keypass vibe1234 -dname "CN=VIBE, OU=App, O=Bala, L=City, S=State, C=IN"
+          if [ ! -f vibe-release.jks ]; then
+            keytool -genkeypair -v -keystore vibe-release.jks -alias vibe -keyalg RSA -keysize 2048 -validity 10000 -storepass vibe1234 -keypass vibe1234 -dname "CN=VIBE, OU=App, O=Bala, L=City, S=State, C=IN"
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git add vibe-release.jks
+            git commit -m "Save persistent release keystore [skip ci]"
+            git push
+          fi
 
       - name: Build Signed APK
         env:
           GITHUB_RUN_NUMBER: ${{ github.run_number }}
         run: gradle assembleRelease
 
+      - name: Rename APK for Release
+        run: |
+          cp app/build/outputs/apk/release/*.apk VIBE-latest.apk
+
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: VIBE-APK
-          path: app/build/outputs/apk/release/*.apk
+          path: VIBE-latest.apk
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: VIBE v1.0.${{ github.run_number }}
+          body: "Automatic build #${{ github.run_number }} for VIBE Player"
+          files: VIBE-latest.apk
+          make_latest: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
