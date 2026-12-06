@@ -8,6 +8,7 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.view.WindowManager
@@ -19,6 +20,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import org.json.JSONObject
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
 import java.net.HttpURLConnection
@@ -122,7 +124,7 @@ class MainActivity : AppCompatActivity() {
 
         webView.webViewClient = object : WebViewClient() {
 
-            // Stream large local Open-With audio/video files directly without loading into RAM
+            // Fast zero-RAM seeking stream using FileChannel for large (700MB - 4GB+) videos
             override fun shouldInterceptRequest(
                 view: WebView?,
                 request: WebResourceRequest?
@@ -131,15 +133,10 @@ class MainActivity : AppCompatActivity() {
                 if (reqUrl.startsWith("https://bala11krishna.github.io/VIBE/__vibe_external_media__")) {
                     val uri = activeExternalUri ?: return null
                     return try {
-                        var totalSize = -1L
-                        contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
-                            val idx = c.getColumnIndex(OpenableColumns.SIZE)
-                            if (idx != -1 && c.moveToFirst() && !c.isNull(idx)) {
-                                totalSize = c.getLong(idx)
-                            }
-                        }
+                        val pfd = contentResolver.openFileDescriptor(uri, "r") ?: return null
+                        val totalSize = pfd.statSize
+                        val fis = ParcelFileDescriptor.AutoCloseInputStream(pfd)
 
-                        val rawStream: InputStream = contentResolver.openInputStream(uri) ?: return null
                         val rangeHeader = request.requestHeaders?.entries
                             ?.firstOrNull { it.key.equals("Range", ignoreCase = true) }?.value
 
@@ -152,14 +149,12 @@ class MainActivity : AppCompatActivity() {
                                 totalSize - 1
                             }
 
-                            var skipped = 0L
-                            while (skipped < start) {
-                                val s = rawStream.skip(start - skipped)
-                                if (s <= 0) break
-                                skipped += s
-                            }
+                            // Instant O(1) seek to exact byte offset (moov atom / seek bar)
+                            fis.channel.position(start)
 
                             val contentLength = (end - start + 1).coerceAtLeast(0L)
+                            val boundedStream = BoundedInputStream(fis, contentLength)
+
                             val headers = HashMap<String, String>()
                             headers["Accept-Ranges"] = "bytes"
                             headers["Content-Range"] = "bytes $start-$end/$totalSize"
@@ -171,7 +166,7 @@ class MainActivity : AppCompatActivity() {
                                 206,
                                 "Partial Content",
                                 headers,
-                                rawStream
+                                boundedStream
                             )
                         } else {
                             val headers = HashMap<String, String>()
@@ -185,7 +180,7 @@ class MainActivity : AppCompatActivity() {
                                 200,
                                 "OK",
                                 headers,
-                                rawStream
+                                fis
                             )
                         }
                     } catch (e: Exception) {
@@ -443,6 +438,28 @@ class MainActivity : AppCompatActivity() {
             } catch (e: Exception) {
                 e.printStackTrace()
             }
+        }
+    }
+
+    // Helper InputStream that stops cleanly at exact HTTP Content-Range end byte
+    class BoundedInputStream(private val inner: InputStream, private var remaining: Long) : InputStream() {
+        override fun read(): Int {
+            if (remaining <= 0) return -1
+            val b = inner.read()
+            if (b != -1) remaining--
+            return b
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            if (remaining <= 0) return -1
+            val toRead = len.toLong().coerceAtMost(remaining).toInt()
+            val count = inner.read(b, off, toRead)
+            if (count > 0) remaining -= count
+            return count
+        }
+
+        override fun close() {
+            inner.close()
         }
     }
 
