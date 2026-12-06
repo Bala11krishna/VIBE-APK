@@ -8,7 +8,6 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.view.WindowManager
@@ -20,9 +19,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import org.json.JSONObject
 import java.io.File
-import java.io.FileInputStream
 import java.io.FileOutputStream
-import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -33,9 +30,6 @@ class MainActivity : AppCompatActivity() {
     private var pendingIncomingUri: Uri? = null
     private var isPageReady = false
     private var pendingApkFile: File? = null
-
-    private var activeExternalUri: Uri? = null
-    private var activeExternalMime: String = "video/mp4"
 
     private val fileChooserLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -79,6 +73,10 @@ class MainActivity : AppCompatActivity() {
             mediaPlaybackRequiresUserGesture = false
             allowFileAccess = true
             allowContentAccess = true
+            @Suppress("DEPRECATION")
+            allowFileAccessFromFileURLs = true
+            @Suppress("DEPRECATION")
+            allowUniversalAccessFromFileURLs = true
         }
 
         webView.addJavascriptInterface(VibeBridge(), "AndroidVibe")
@@ -123,74 +121,6 @@ class MainActivity : AppCompatActivity() {
         }
 
         webView.webViewClient = object : WebViewClient() {
-
-            // Fast zero-RAM seeking stream using FileChannel for large (700MB - 4GB+) videos
-            override fun shouldInterceptRequest(
-                view: WebView?,
-                request: WebResourceRequest?
-            ): WebResourceResponse? {
-                val reqUrl = request?.url?.toString() ?: return super.shouldInterceptRequest(view, request)
-                if (reqUrl.startsWith("https://bala11krishna.github.io/VIBE/__vibe_external_media__")) {
-                    val uri = activeExternalUri ?: return null
-                    return try {
-                        val pfd = contentResolver.openFileDescriptor(uri, "r") ?: return null
-                        val totalSize = pfd.statSize
-                        val fis = ParcelFileDescriptor.AutoCloseInputStream(pfd)
-
-                        val rangeHeader = request.requestHeaders?.entries
-                            ?.firstOrNull { it.key.equals("Range", ignoreCase = true) }?.value
-
-                        if (rangeHeader != null && rangeHeader.startsWith("bytes=") && totalSize > 0) {
-                            val parts = rangeHeader.removePrefix("bytes=").split("-")
-                            val start = parts[0].toLongOrNull() ?: 0L
-                            val end = if (parts.size > 1 && parts[1].isNotEmpty()) {
-                                (parts[1].toLongOrNull() ?: (totalSize - 1)).coerceAtMost(totalSize - 1)
-                            } else {
-                                totalSize - 1
-                            }
-
-                            // Instant O(1) seek to exact byte offset (moov atom / seek bar)
-                            fis.channel.position(start)
-
-                            val contentLength = (end - start + 1).coerceAtLeast(0L)
-                            val boundedStream = BoundedInputStream(fis, contentLength)
-
-                            val headers = HashMap<String, String>()
-                            headers["Accept-Ranges"] = "bytes"
-                            headers["Content-Range"] = "bytes $start-$end/$totalSize"
-                            headers["Content-Length"] = contentLength.toString()
-
-                            WebResourceResponse(
-                                activeExternalMime,
-                                null,
-                                206,
-                                "Partial Content",
-                                headers,
-                                boundedStream
-                            )
-                        } else {
-                            val headers = HashMap<String, String>()
-                            headers["Accept-Ranges"] = "bytes"
-                            if (totalSize > 0) {
-                                headers["Content-Length"] = totalSize.toString()
-                            }
-                            WebResourceResponse(
-                                activeExternalMime,
-                                null,
-                                200,
-                                "OK",
-                                headers,
-                                fis
-                            )
-                        }
-                    } catch (e: Exception) {
-                        e.printStackTrace()
-                        null
-                    }
-                }
-                return super.shouldInterceptRequest(view, request)
-            }
-
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 isPageReady = true
@@ -388,38 +318,64 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    // Stream-copy any size external media (even 1GB+) to app cache using 64KB buffer (Zero OOM)
+    // and pass direct file:// URI so Chromium hardware decoder plays and seeks natively
     private fun playExternalMediaUri(uri: Uri) {
-        try {
-            val mimeType = contentResolver.getType(uri) ?: "video/mp4"
-            var fileName = "External Media"
-            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-                val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (nameIndex != -1 && cursor.moveToFirst()) {
-                    fileName = cursor.getString(nameIndex) ?: fileName
+        Toast.makeText(this, "Preparing media...", Toast.LENGTH_SHORT).show()
+        Thread {
+            try {
+                val mimeType = contentResolver.getType(uri) ?: "video/mp4"
+                var fileName = "External_Media.mp4"
+                contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                    val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (nameIndex != -1 && cursor.moveToFirst()) {
+                        fileName = cursor.getString(nameIndex) ?: fileName
+                    }
+                }
+
+                // Clean up previous cached media files
+                cacheDir.listFiles()?.forEach { f ->
+                    if (f.name.startsWith("vibe_ext_")) f.delete()
+                }
+
+                val ext = fileName.substringAfterLast(".", "mp4")
+                val cachedFile = File(cacheDir, "vibe_ext_${System.currentTimeMillis()}.$ext")
+
+                contentResolver.openInputStream(uri)?.use { input ->
+                    FileOutputStream(cachedFile).use { output ->
+                        val buffer = ByteArray(64 * 1024) // 64KB chunked stream
+                        var bytesRead: Int
+                        while (input.read(buffer).also { bytesRead = it } != -1) {
+                            output.write(buffer, 0, bytesRead)
+                        }
+                        output.flush()
+                    }
+                } ?: return@Thread
+
+                val fileUriString = Uri.fromFile(cachedFile).toString()
+                val safeUrl = JSONObject.quote(fileUriString)
+                val safeName = JSONObject.quote(fileName)
+                val safeMime = JSONObject.quote(mimeType)
+
+                runOnUiThread {
+                    val js = """
+                        (function() {
+                            try {
+                                if (typeof playExternalStream === 'function') {
+                                    playExternalStream($safeUrl, $safeName, $safeMime);
+                                }
+                            } catch(e) {}
+                        })();
+                    """.trimIndent()
+                    webView.evaluateJavascript(js, null)
+                }
+            } catch (e: Exception) {
+                e.printStackTrace()
+                runOnUiThread {
+                    Toast.makeText(this, "Could not open media file.", Toast.LENGTH_SHORT).show()
                 }
             }
-
-            activeExternalUri = uri
-            activeExternalMime = mimeType
-
-            val streamUrl = "https://bala11krishna.github.io/VIBE/__vibe_external_media__?t=${System.currentTimeMillis()}"
-            val safeUrl = JSONObject.quote(streamUrl)
-            val safeName = JSONObject.quote(fileName)
-            val safeMime = JSONObject.quote(mimeType)
-
-            val js = """
-                (function() {
-                    try {
-                        if (typeof playExternalStream === 'function') {
-                            playExternalStream($safeUrl, $safeName, $safeMime);
-                        }
-                    } catch(e) {}
-                })();
-            """.trimIndent()
-            webView.evaluateJavascript(js, null)
-        } catch (e: Exception) {
-            e.printStackTrace()
-        }
+        }.start()
     }
 
     inner class VibeBridge {
@@ -438,28 +394,6 @@ class MainActivity : AppCompatActivity() {
             } catch (e: Exception) {
                 e.printStackTrace()
             }
-        }
-    }
-
-    // Helper InputStream that stops cleanly at exact HTTP Content-Range end byte
-    class BoundedInputStream(private val inner: InputStream, private var remaining: Long) : InputStream() {
-        override fun read(): Int {
-            if (remaining <= 0) return -1
-            val b = inner.read()
-            if (b != -1) remaining--
-            return b
-        }
-
-        override fun read(b: ByteArray, off: Int, len: Int): Int {
-            if (remaining <= 0) return -1
-            val toRead = len.toLong().coerceAtMost(remaining).toInt()
-            val count = inner.read(b, off, toRead)
-            if (count > 0) remaining -= count
-            return count
-        }
-
-        override fun close() {
-            inner.close()
         }
     }
 
