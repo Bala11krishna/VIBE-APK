@@ -4,8 +4,6 @@ import android.app.*
 import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
-import android.media.AudioAttributes
-import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Build
 import android.os.IBinder
@@ -13,6 +11,9 @@ import android.os.PowerManager
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
+import android.telephony.PhoneStateListener
+import android.telephony.TelephonyCallback
+import android.telephony.TelephonyManager
 import android.view.KeyEvent
 import androidx.core.app.NotificationCompat
 import androidx.media.session.MediaButtonReceiver
@@ -30,50 +31,21 @@ class MediaPlaybackService : Service() {
     }
 
     private lateinit var mediaSession: MediaSessionCompat
-    private lateinit var audioManager: AudioManager
-    private var audioFocusRequest: AudioFocusRequest? = null
     private var wakeLock: PowerManager.WakeLock? = null
-
     private var currentlyPlaying = false
-    private var hasAudioFocus = false
-    private var resumeOnFocusGain = false
-
-    private val audioFocusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
-        when (focusChange) {
-            AudioManager.AUDIOFOCUS_GAIN -> {
-                hasAudioFocus = true
-                if (resumeOnFocusGain) {
-                    resumeOnFocusGain = false
-                    onMediaAction?.invoke("play")
-                }
-            }
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
-                hasAudioFocus = false
-                if (currentlyPlaying) {
-                    resumeOnFocusGain = true
-                    onMediaAction?.invoke("pause")
-                }
-            }
-            AudioManager.AUDIOFOCUS_LOSS -> {
-                hasAudioFocus = false
-                resumeOnFocusGain = false
-                if (currentlyPlaying) {
-                    onMediaAction?.invoke("pause")
-                }
-            }
-        }
-    }
+    private var pausedByCall = false
 
     override fun onCreate() {
         super.onCreate()
         createChannel()
 
-        audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
         wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "VIBE::PlaybackWakeLock").apply {
             setReferenceCounted(false)
         }
+
+        // Listen for incoming/outgoing phone calls without stealing WebView AudioFocus
+        setupCallStateListener()
 
         mediaSession = MediaSessionCompat(this, "VibeMediaSession").apply {
             setFlags(
@@ -81,17 +53,8 @@ class MediaPlaybackService : Service() {
                 MediaSessionCompat.FLAG_HANDLES_TRANSPORT_CONTROLS
             )
             setCallback(object : MediaSessionCompat.Callback() {
-                override fun onPlay() {
-                    ensureAudioFocus()
-                    onMediaAction?.invoke("play")
-                }
-                override fun onPause() {
-                    // Only pause if user explicitly pressed notification/headset pause
-                    if (currentlyPlaying) {
-                        resumeOnFocusGain = false
-                        onMediaAction?.invoke("pause")
-                    }
-                }
+                override fun onPlay() { onMediaAction?.invoke("play") }
+                override fun onPause() { onMediaAction?.invoke("pause") }
                 override fun onSkipToNext() { onMediaAction?.invoke("next") }
                 override fun onSkipToPrevious() { onMediaAction?.invoke("prev") }
                 override fun onMediaButtonEvent(mediaButtonEvent: Intent?): Boolean {
@@ -103,21 +66,9 @@ class MediaPlaybackService : Service() {
                     }
                     if (ke != null && ke.action == KeyEvent.ACTION_DOWN) {
                         when (ke.keyCode) {
-                            KeyEvent.KEYCODE_MEDIA_PLAY -> {
-                                ensureAudioFocus()
-                                onMediaAction?.invoke("play")
-                                return true
-                            }
-                            KeyEvent.KEYCODE_MEDIA_PAUSE -> {
-                                resumeOnFocusGain = false
-                                onMediaAction?.invoke("pause")
-                                return true
-                            }
-                            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_HEADSETHOOK -> {
-                                if (!currentlyPlaying) ensureAudioFocus() else resumeOnFocusGain = false
-                                onMediaAction?.invoke("toggle")
-                                return true
-                            }
+                            KeyEvent.KEYCODE_MEDIA_PLAY -> { onMediaAction?.invoke("play"); return true }
+                            KeyEvent.KEYCODE_MEDIA_PAUSE -> { onMediaAction?.invoke("pause"); return true }
+                            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_HEADSETHOOK -> { onMediaAction?.invoke("toggle"); return true }
                             KeyEvent.KEYCODE_MEDIA_NEXT -> { onMediaAction?.invoke("next"); return true }
                             KeyEvent.KEYCODE_MEDIA_PREVIOUS -> { onMediaAction?.invoke("prev"); return true }
                         }
@@ -129,34 +80,48 @@ class MediaPlaybackService : Service() {
         }
     }
 
-    private fun ensureAudioFocus() {
-        if (hasAudioFocus) return
+    private fun setupCallStateListener() {
         try {
-            val res = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                if (audioFocusRequest == null) {
-                    val attrs = AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                        .build()
-                    audioFocusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                        .setAudioAttributes(attrs)
-                        .setAcceptsDelayedFocusGain(true)
-                        .setOnAudioFocusChangeListener(audioFocusChangeListener)
-                        .build()
-                }
-                audioManager.requestAudioFocus(audioFocusRequest!!)
+            val tm = getSystemService(Context.TELEPHONY_SERVICE) as TelephonyManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                tm.registerTelephonyCallback(
+                    mainExecutor,
+                    object : TelephonyCallback(), TelephonyCallback.CallStateListener {
+                        override fun onCallStateChanged(state: Int) {
+                            handleCallState(state)
+                        }
+                    }
+                )
             } else {
                 @Suppress("DEPRECATION")
-                audioManager.requestAudioFocus(
-                    audioFocusChangeListener,
-                    AudioManager.STREAM_MUSIC,
-                    AudioManager.AUDIOFOCUS_GAIN
-                )
+                tm.listen(object : PhoneStateListener() {
+                    @Deprecated("Deprecated in Java")
+                    override fun onCallStateChanged(state: Int, phoneNumber: String?) {
+                        handleCallState(state)
+                    }
+                }, PhoneStateListener.LISTEN_CALL_STATE)
             }
-            if (res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
-                hasAudioFocus = true
+        } catch (e: Exception) {
+            // Permission not granted on some devices; WebView still handles basic pause
+        }
+    }
+
+    private fun handleCallState(state: Int) {
+        when (state) {
+            TelephonyManager.CALL_STATE_RINGING,
+            TelephonyManager.CALL_STATE_OFFHOOK -> {
+                if (currentlyPlaying) {
+                    pausedByCall = true
+                    onMediaAction?.invoke("pause")
+                }
             }
-        } catch (e: Exception) {}
+            TelephonyManager.CALL_STATE_IDLE -> {
+                if (pausedByCall) {
+                    pausedByCall = false
+                    onMediaAction?.invoke("play")
+                }
+            }
+        }
     }
 
     private fun updateWakeLock(isPlaying: Boolean) {
@@ -183,10 +148,7 @@ class MediaPlaybackService : Service() {
 
         when (act) {
             ACTION_PREV -> onMediaAction?.invoke("prev")
-            ACTION_PLAY_PAUSE -> {
-                if (!currentlyPlaying) ensureAudioFocus() else resumeOnFocusGain = false
-                onMediaAction?.invoke("toggle")
-            }
+            ACTION_PLAY_PAUSE -> onMediaAction?.invoke("toggle")
             ACTION_NEXT -> onMediaAction?.invoke("next")
             ACTION_UPDATE -> {
                 val title = intent.getStringExtra("title") ?: "VIBE Music"
@@ -195,9 +157,6 @@ class MediaPlaybackService : Service() {
                 val position = intent.getLongExtra("position", 0L)
                 val duration = intent.getLongExtra("duration", 0L)
 
-                if (isPlaying) {
-                    ensureAudioFocus()
-                }
                 currentlyPlaying = isPlaying
                 updateWakeLock(isPlaying)
                 updateNotification(title, artist, isPlaying, position, duration)
@@ -298,15 +257,6 @@ class MediaPlaybackService : Service() {
 
     override fun onDestroy() {
         updateWakeLock(false)
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && audioFocusRequest != null) {
-                audioManager.abandonAudioFocusRequest(audioFocusRequest!!)
-            } else {
-                @Suppress("DEPRECATION")
-                audioManager.abandonAudioFocus(audioFocusChangeListener)
-            }
-        } catch (e: Exception) {}
-        hasAudioFocus = false
         mediaSession.release()
         super.onDestroy()
     }
