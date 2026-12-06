@@ -7,16 +7,21 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.OpenableColumns
+import android.util.Base64
 import android.view.WindowManager
 import android.webkit.*
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import org.json.JSONObject
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
     private var fileUploadCallback: ValueCallback<Array<Uri>>? = null
+    private var pendingIncomingUri: Uri? = null
+    private var isPageReady = false
 
     private val fileChooserLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -56,9 +61,35 @@ class MainActivity : AppCompatActivity() {
 
         MediaPlaybackService.onMediaAction = { cmd ->
             runOnUiThread {
+                // Wake up WebView JS timers in background so Notification & Call-End Play works instantly
+                webView.onResume()
+                webView.resumeTimers()
+
                 val js = when (cmd) {
-                    "play" -> "if(typeof activeMedia!=='undefined'){activeMedia.play();setPlayIcons(true);}else{document.getElementById('playBtn')?.click();}"
-                    "pause" -> "if(typeof activeMedia!=='undefined'){activeMedia.pause();setPlayIcons(false);}else{document.getElementById('playBtn')?.click();}"
+                    "play" -> """
+                        (function(){
+                            try {
+                                if (typeof activeMedia !== 'undefined' && activeMedia) {
+                                    activeMedia.play();
+                                    if (typeof setPlayIcons === 'function') setPlayIcons(true);
+                                } else {
+                                    document.getElementById('playBtn')?.click();
+                                }
+                            } catch(e) {}
+                        })();
+                    """.trimIndent()
+                    "pause" -> """
+                        (function(){
+                            try {
+                                if (typeof activeMedia !== 'undefined' && activeMedia) {
+                                    activeMedia.pause();
+                                    if (typeof setPlayIcons === 'function') setPlayIcons(false);
+                                } else {
+                                    document.getElementById('playBtn')?.click();
+                                }
+                            } catch(e) {}
+                        })();
+                    """.trimIndent()
                     "toggle" -> "if(typeof togglePlay==='function'){togglePlay();}else{document.getElementById('playBtn')?.click();}"
                     "next" -> "if(typeof nextSong==='function'){nextSong();}else{document.getElementById('nextBtn')?.click();}"
                     "prev" -> "if(typeof prevSong==='function'){prevSong();}else{document.getElementById('prevBtn')?.click();}"
@@ -71,6 +102,7 @@ class MainActivity : AppCompatActivity() {
         webView.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
+                isPageReady = true
                 val hookJs = """
                     (function() {
                         if (window._vibeHooked) return;
@@ -94,6 +126,11 @@ class MainActivity : AppCompatActivity() {
                     })();
                 """.trimIndent()
                 view?.evaluateJavascript(hookJs, null)
+
+                pendingIncomingUri?.let { uri ->
+                    pendingIncomingUri = null
+                    playExternalMediaUri(uri)
+                }
             }
         }
 
@@ -114,7 +151,66 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        handleIncomingIntent(intent)
         webView.loadUrl("https://bala11krishna.github.io/VIBE/")
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent?.action == Intent.ACTION_VIEW && intent.data != null) {
+            val uri = intent.data!!
+            if (isPageReady) {
+                playExternalMediaUri(uri)
+            } else {
+                pendingIncomingUri = uri
+            }
+        }
+    }
+
+    private fun playExternalMediaUri(uri: Uri) {
+        Thread {
+            try {
+                val mimeType = contentResolver.getType(uri) ?: "audio/mpeg"
+                var fileName = "External Media"
+                contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                    val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (nameIndex != -1 && cursor.moveToFirst()) {
+                        fileName = cursor.getString(nameIndex) ?: fileName
+                    }
+                }
+                val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@Thread
+                val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+                val safeName = JSONObject.quote(fileName)
+                val safeMime = JSONObject.quote(mimeType)
+
+                runOnUiThread {
+                    val js = """
+                        (function() {
+                            try {
+                                var byteChars = atob("$b64");
+                                var byteNumbers = new Array(byteChars.length);
+                                for (var i = 0; i < byteChars.length; i++) {
+                                    byteNumbers[i] = byteChars.charCodeAt(i);
+                                }
+                                var byteArray = new Uint8Array(byteNumbers);
+                                var file = new File([byteArray], $safeName, { type: $safeMime });
+                                if (typeof playTempMediaFile === 'function') {
+                                    playTempMediaFile(file);
+                                }
+                            } catch(e) {}
+                        })();
+                    """.trimIndent()
+                    webView.evaluateJavascript(js, null)
+                }
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+        }.start()
     }
 
     inner class VibeBridge {
