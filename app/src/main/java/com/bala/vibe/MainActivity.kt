@@ -17,7 +17,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
-import androidx.webkit.WebViewAssetLoader
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -27,7 +26,6 @@ import java.net.URL
 class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
-    private lateinit var assetLoader: WebViewAssetLoader
     private var fileUploadCallback: ValueCallback<Array<Uri>>? = null
     private var pendingIncomingUri: Uri? = null
     private var isPageReady = false
@@ -64,10 +62,6 @@ class MainActivity : AppCompatActivity() {
                 requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 10)
             }
         }
-
-        assetLoader = WebViewAssetLoader.Builder()
-            .addPathHandler("/cache/", WebViewAssetLoader.InternalStoragePathHandler(this, cacheDir))
-            .build()
 
         webView = WebView(this)
         webView.setBackgroundColor(Color.parseColor("#06090E"))
@@ -123,18 +117,6 @@ class MainActivity : AppCompatActivity() {
         }
 
         webView.webViewClient = object : WebViewClient() {
-            override fun shouldInterceptRequest(
-                view: WebView?,
-                request: WebResourceRequest?
-            ): WebResourceResponse? {
-                request?.url?.let { url ->
-                    if (url.host == "appassets.androidplatform.net") {
-                        return assetLoader.shouldInterceptRequest(url)
-                    }
-                }
-                return super.shouldInterceptRequest(view, request)
-            }
-
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 isPageReady = true
@@ -333,61 +315,33 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun playExternalMediaUri(uri: Uri) {
-        Toast.makeText(this, "Loading media...", Toast.LENGTH_SHORT).show()
-        Thread {
-            try {
-                val mimeType = contentResolver.getType(uri) ?: "video/mp4"
-                var fileName = "External_Media.mp4"
-                contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-                    val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                    if (nameIndex != -1 && cursor.moveToFirst()) {
-                        fileName = cursor.getString(nameIndex) ?: fileName
-                    }
-                }
-
-                cacheDir.listFiles()?.forEach { f ->
-                    if (f.name.startsWith("vibe_ext_")) f.delete()
-                }
-
-                val ext = fileName.substringAfterLast(".", "mp4").lowercase()
-                val cachedName = "vibe_ext_${System.currentTimeMillis()}.$ext"
-                val cachedFile = File(cacheDir, cachedName)
-
-                contentResolver.openInputStream(uri)?.use { input ->
-                    FileOutputStream(cachedFile).use { output ->
-                        val buffer = ByteArray(128 * 1024)
-                        var bytesRead: Int
-                        while (input.read(buffer).also { bytesRead = it } != -1) {
-                            output.write(buffer, 0, bytesRead)
-                        }
-                        output.flush()
-                    }
-                } ?: return@Thread
-
-                val httpsStreamUrl = "https://appassets.androidplatform.net/cache/$cachedName"
-                val safeUrl = JSONObject.quote(httpsStreamUrl)
-                val safeName = JSONObject.quote(fileName)
-                val safeMime = JSONObject.quote(mimeType)
-
-                runOnUiThread {
-                    val js = """
-                        (function() {
-                            try {
-                                if (typeof playExternalStream === 'function') {
-                                    playExternalStream($safeUrl, $safeName, $safeMime);
-                                }
-                            } catch(e) {}
-                        })();
-                    """.trimIndent()
-                    webView.evaluateJavascript(js, null)
-                }
-            } catch (e: Exception) {
-                e.printStackTrace()
-                runOnUiThread {
-                    Toast.makeText(this, "Could not open media file.", Toast.LENGTH_SHORT).show()
+        try {
+            val mimeType = contentResolver.getType(uri) ?: "video/mp4"
+            var fileName = "External_Media"
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (nameIndex != -1 && cursor.moveToFirst()) {
+                    fileName = cursor.getString(nameIndex) ?: fileName
                 }
             }
-        }.start()
+
+            val safeUrl = JSONObject.quote(uri.toString())
+            val safeName = JSONObject.quote(fileName)
+            val safeMime = JSONObject.quote(mimeType)
+
+            val js = """
+                (function() {
+                    try {
+                        if (typeof playExternalStream === 'function') {
+                            playExternalStream($safeUrl, $safeName, $safeMime);
+                        }
+                    } catch(e) {}
+                })();
+            """.trimIndent()
+            webView.evaluateJavascript(js, null)
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
     }
 
     inner class VibeBridge {
