@@ -8,6 +8,7 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.view.WindowManager
@@ -18,9 +19,14 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import org.json.JSONObject
+import java.io.BufferedReader
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStreamReader
 import java.net.HttpURLConnection
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
 import java.net.URL
 
 class MainActivity : AppCompatActivity() {
@@ -30,6 +36,11 @@ class MainActivity : AppCompatActivity() {
     private var pendingIncomingUri: Uri? = null
     private var isPageReady = false
     private var pendingApkFile: File? = null
+
+    private var localServer: ServerSocket? = null
+    private var localServerPort: Int = 0
+    @Volatile private var activeMediaUri: Uri? = null
+    @Volatile private var activeMediaMime: String = "video/mp4"
 
     private val fileChooserLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -63,6 +74,8 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        startLocalStreamServer()
+
         webView = WebView(this)
         webView.setBackgroundColor(Color.parseColor("#06090E"))
         setContentView(webView)
@@ -73,6 +86,7 @@ class MainActivity : AppCompatActivity() {
             mediaPlaybackRequiresUserGesture = false
             allowFileAccess = true
             allowContentAccess = true
+            mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
         }
 
         webView.addJavascriptInterface(VibeBridge(), "AndroidVibe")
@@ -171,6 +185,105 @@ class MainActivity : AppCompatActivity() {
         handleIncomingIntent(intent)
         webView.loadUrl("https://bala11krishna.github.io/VIBE/")
         checkForAppUpdate()
+    }
+
+    /* Built-in localhost HTTP range server: streams any large local video directly from phone storage */
+    private fun startLocalStreamServer() {
+        Thread {
+            try {
+                val server = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
+                localServer = server
+                localServerPort = server.localPort
+                while (!server.isClosed) {
+                    val client = server.accept()
+                    Thread { handleStreamClient(client) }.start()
+                }
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+        }.start()
+    }
+
+    private fun handleStreamClient(socket: Socket) {
+        try {
+            socket.use { s ->
+                val reader = BufferedReader(InputStreamReader(s.getInputStream()))
+                val requestLine = reader.readLine() ?: return
+                var rangeHeader: String? = null
+                var line: String?
+                while (reader.readLine().also { line = it } != null && line!!.isNotEmpty()) {
+                    if (line!!.startsWith("Range:", ignoreCase = true)) {
+                        rangeHeader = line!!.substringAfter(":").trim()
+                    }
+                }
+
+                val out = s.getOutputStream()
+                val uri = activeMediaUri
+                if (uri == null) {
+                    out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".toByteArray())
+                    out.flush()
+                    return
+                }
+
+                val pfd = contentResolver.openFileDescriptor(uri, "r")
+                if (pfd == null) {
+                    out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".toByteArray())
+                    out.flush()
+                    return
+                }
+
+                pfd.use { descriptor ->
+                    val totalSize = descriptor.statSize
+                    val fis = ParcelFileDescriptor.AutoCloseInputStream(descriptor)
+                    var start = 0L
+                    var end = if (totalSize > 0) totalSize - 1 else 0L
+                    var isPartial = false
+
+                    if (rangeHeader != null && rangeHeader!!.startsWith("bytes=") && totalSize > 0) {
+                        isPartial = true
+                        val parts = rangeHeader!!.removePrefix("bytes=").split("-")
+                        start = parts[0].toLongOrNull() ?: 0L
+                        if (parts.size > 1 && parts[1].isNotEmpty()) {
+                            end = (parts[1].toLongOrNull() ?: (totalSize - 1)).coerceAtMost(totalSize - 1)
+                        }
+                        fis.channel.position(start)
+                    }
+
+                    val contentLength = if (totalSize > 0) (end - start + 1).coerceAtLeast(0L) else -1L
+                    val sb = StringBuilder()
+                    if (isPartial) {
+                        sb.append("HTTP/1.1 206 Partial Content\r\n")
+                        sb.append("Content-Range: bytes $start-$end/$totalSize\r\n")
+                    } else {
+                        sb.append("HTTP/1.1 200 OK\r\n")
+                    }
+                    sb.append("Content-Type: $activeMediaMime\r\n")
+                    sb.append("Accept-Ranges: bytes\r\n")
+                    sb.append("Access-Control-Allow-Origin: *\r\n")
+                    if (contentLength >= 0) {
+                        sb.append("Content-Length: $contentLength\r\n")
+                    }
+                    sb.append("Connection: close\r\n\r\n")
+                    out.write(sb.toString().toByteArray())
+
+                    if (!requestLine.startsWith("HEAD", ignoreCase = true)) {
+                        val buffer = ByteArray(128 * 1024)
+                        var remaining = contentLength
+                        while (true) {
+                            val toRead = if (remaining >= 0) buffer.size.toLong().coerceAtMost(remaining).toInt() else buffer.size
+                            if (toRead <= 0) break
+                            val read = fis.read(buffer, 0, toRead)
+                            if (read == -1) break
+                            out.write(buffer, 0, read)
+                            if (remaining >= 0) remaining -= read
+                        }
+                    }
+                    out.flush()
+                }
+            }
+        } catch (_: Exception) {
+            // Client closed connection during seek/pause
+        }
     }
 
     private fun checkForAppUpdate() {
@@ -325,7 +438,11 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            val safeUrl = JSONObject.quote(uri.toString())
+            activeMediaUri = uri
+            activeMediaMime = mimeType
+
+            val streamUrl = "http://127.0.0.1:$localServerPort/media_${System.currentTimeMillis()}"
+            val safeUrl = JSONObject.quote(streamUrl)
             val safeName = JSONObject.quote(fileName)
             val safeMime = JSONObject.quote(mimeType)
 
@@ -361,6 +478,11 @@ class MainActivity : AppCompatActivity() {
                 e.printStackTrace()
             }
         }
+    }
+
+    override fun onDestroy() {
+        try { localServer?.close() } catch (_: Exception) {}
+        super.onDestroy()
     }
 
     @Deprecated("Deprecated in Java")
