@@ -17,6 +17,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.webkit.WebViewAssetLoader
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -26,6 +27,7 @@ import java.net.URL
 class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
+    private lateinit var assetLoader: WebViewAssetLoader
     private var fileUploadCallback: ValueCallback<Array<Uri>>? = null
     private var pendingIncomingUri: Uri? = null
     private var isPageReady = false
@@ -63,6 +65,10 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        assetLoader = WebViewAssetLoader.Builder()
+            .addPathHandler("/cache/", WebViewAssetLoader.InternalStoragePathHandler(this, cacheDir))
+            .build()
+
         webView = WebView(this)
         webView.setBackgroundColor(Color.parseColor("#06090E"))
         setContentView(webView)
@@ -73,10 +79,6 @@ class MainActivity : AppCompatActivity() {
             mediaPlaybackRequiresUserGesture = false
             allowFileAccess = true
             allowContentAccess = true
-            @Suppress("DEPRECATION")
-            allowFileAccessFromFileURLs = true
-            @Suppress("DEPRECATION")
-            allowUniversalAccessFromFileURLs = true
         }
 
         webView.addJavascriptInterface(VibeBridge(), "AndroidVibe")
@@ -121,6 +123,18 @@ class MainActivity : AppCompatActivity() {
         }
 
         webView.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): WebResourceResponse? {
+                request?.url?.let { url ->
+                    if (url.host == "appassets.androidplatform.net") {
+                        return assetLoader.shouldInterceptRequest(url)
+                    }
+                }
+                return super.shouldInterceptRequest(view, request)
+            }
+
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 isPageReady = true
@@ -318,10 +332,8 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // Stream-copy any size external media (even 1GB+) to app cache using 64KB buffer (Zero OOM)
-    // and pass direct file:// URI so Chromium hardware decoder plays and seeks natively
     private fun playExternalMediaUri(uri: Uri) {
-        Toast.makeText(this, "Preparing media...", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "Loading media...", Toast.LENGTH_SHORT).show()
         Thread {
             try {
                 val mimeType = contentResolver.getType(uri) ?: "video/mp4"
@@ -333,17 +345,17 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
 
-                // Clean up previous cached media files
                 cacheDir.listFiles()?.forEach { f ->
                     if (f.name.startsWith("vibe_ext_")) f.delete()
                 }
 
-                val ext = fileName.substringAfterLast(".", "mp4")
-                val cachedFile = File(cacheDir, "vibe_ext_${System.currentTimeMillis()}.$ext")
+                val ext = fileName.substringAfterLast(".", "mp4").lowercase()
+                val cachedName = "vibe_ext_${System.currentTimeMillis()}.$ext"
+                val cachedFile = File(cacheDir, cachedName)
 
                 contentResolver.openInputStream(uri)?.use { input ->
                     FileOutputStream(cachedFile).use { output ->
-                        val buffer = ByteArray(64 * 1024) // 64KB chunked stream
+                        val buffer = ByteArray(128 * 1024)
                         var bytesRead: Int
                         while (input.read(buffer).also { bytesRead = it } != -1) {
                             output.write(buffer, 0, bytesRead)
@@ -352,8 +364,8 @@ class MainActivity : AppCompatActivity() {
                     }
                 } ?: return@Thread
 
-                val fileUriString = Uri.fromFile(cachedFile).toString()
-                val safeUrl = JSONObject.quote(fileUriString)
+                val httpsStreamUrl = "https://appassets.androidplatform.net/cache/$cachedName"
+                val safeUrl = JSONObject.quote(httpsStreamUrl)
                 val safeName = JSONObject.quote(fileName)
                 val safeMime = JSONObject.quote(mimeType)
 
