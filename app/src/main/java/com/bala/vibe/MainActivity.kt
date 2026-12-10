@@ -5,6 +5,7 @@ import android.app.AlertDialog
 import android.app.PictureInPictureParams
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
@@ -192,7 +193,7 @@ class MainActivity : AppCompatActivity() {
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            webView.evaluateJavascript("(function(){ return (typeof isVideoMode !== 'undefined' && isVideoMode && !document.getElementById('videoPlayer').paused); })()") { isPlayingVideo ->
+            webView.evaluateJavascript("(function(){ var v=document.getElementById('videoPlayer'); return (typeof isVideoMode!=='undefined' && isVideoMode && v && !v.paused); })()") { isPlayingVideo ->
                 if (isPlayingVideo == "true") {
                     try {
                         val params = PictureInPictureParams.Builder()
@@ -203,6 +204,15 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        if (isInPictureInPictureMode) {
+            webView.onResume()
+            webView.resumeTimers()
+        }
+        webView.evaluateJavascript("if(typeof onNativePiPChanged==='function'){ onNativePiPChanged($isInPictureInPictureMode); }", null)
     }
 
     private fun startLocalStreamServer() {
