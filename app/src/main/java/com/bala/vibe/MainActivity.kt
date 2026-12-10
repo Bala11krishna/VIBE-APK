@@ -2,6 +2,7 @@ package com.bala.vibe
 
 import android.Manifest
 import android.app.AlertDialog
+import android.app.PictureInPictureParams
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -11,6 +12,7 @@ import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import android.provider.Settings
+import android.util.Rational
 import android.view.WindowManager
 import android.webkit.*
 import android.widget.Toast
@@ -187,7 +189,22 @@ class MainActivity : AppCompatActivity() {
         checkForAppUpdate()
     }
 
-    /* Built-in localhost HTTP range server: streams any large local video directly from phone storage */
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            webView.evaluateJavascript("(function(){ return (typeof isVideoMode !== 'undefined' && isVideoMode && !document.getElementById('videoPlayer').paused); })()") { isPlayingVideo ->
+                if (isPlayingVideo == "true") {
+                    try {
+                        val params = PictureInPictureParams.Builder()
+                            .setAspectRatio(Rational(16, 9))
+                            .build()
+                        enterPictureInPictureMode(params)
+                    } catch (_: Exception) {}
+                }
+            }
+        }
+    }
+
     private fun startLocalStreamServer() {
         Thread {
             try {
@@ -282,7 +299,6 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         } catch (_: Exception) {
-            // Client closed connection during seek/pause
         }
     }
 
@@ -342,7 +358,7 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
                 }
-            } catch (e: Exception) {
+            } catch (_: Exception) {
             }
         }.start()
     }
@@ -476,6 +492,20 @@ class MainActivity : AppCompatActivity() {
                 ContextCompat.startForegroundService(this@MainActivity, intent)
             } catch (e: Exception) {
                 e.printStackTrace()
+            }
+        }
+
+        @JavascriptInterface
+        fun enterPiP() {
+            runOnUiThread {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    try {
+                        val params = PictureInPictureParams.Builder()
+                            .setAspectRatio(Rational(16, 9))
+                            .build()
+                        enterPictureInPictureMode(params)
+                    } catch (_: Exception) {}
+                }
             }
         }
     }
