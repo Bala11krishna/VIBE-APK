@@ -1,6 +1,6 @@
 # VIBE Music Player - Master Technical Blueprint & AI Context
 
-నా VIBE మ్యూజిక్ & వీడియో ప్లేయర్ యాప్‌ను అప్‌డేట్/మెయింటెయిన్ చేయాలి. దీని పూర్తి ఆర్కిటెక్చర్, కోడ్ స్ట్రక్చర్, సెట్టింగ్స్ మరియు ప్రతి ఫైల్ వివరాలు ఇవి:
+నా VIBE మ్యూజిక్ & వీడియో ప్లేయర్ యాప్‌ను అప్‌డేట్/మెయింటెయిన్ చేయాలి. నాకు కోడ్ వివరాలు గుర్తుండవు కాబట్టి, నన్ను మళ్ళీ అడగకుండా ఈ ఫైల్‌లోని పూర్తి ఆర్కిటెక్చర్, ఫైల్ స్ట్రక్చర్, ఫంక్షన్ పేర్లు మరియు నియమాల ప్రకారం నేరుగా కోడ్ అప్‌డేట్ చేయండి:
 
 ---
 
@@ -8,38 +8,57 @@
 * **App Type:** Hybrid Android WebView Wrapper + Native Loopback HTTP Media Streamer + Foreground Media Service + System PiP + In-App Auto-Updater.
 * **Development Workflow:** Built & maintained entirely from an Android smartphone via GitHub Web UI + GitHub Actions (No PC/local Android Studio).
 * **Two-Repo Split Design:**
-  1. **`VIBE` (Web UI Repo):** Live via GitHub Pages at `https://bala11krishna.github.io/VIBE/`. UI/player changes here update the app live without rebuilding the APK.
+  1. **`VIBE` (Web UI Repo — Modular 3-File Web App):** Live via GitHub Pages at `https://bala11krishna.github.io/VIBE/`. Split into `index.html`, `style.css`, and `app.js` for fast mobile editing and browser caching. UI/player changes here update the app live without rebuilding the APK.
   2. **`VIBE-APK` (Android Wrapper Repo):** Builds signed `.apk` artifacts via GitHub Actions and automatically publishes GitHub Releases (`v1.0.<run_number>`) for one-tap in-app updates.
+* **Default GitHub Owner:** `Bala11krishna` (Default song repos: `["My-songs", "My-Songs-2"]`).
 
 ---
 
-## 2. Repository 1: `VIBE` (Web UI & Player Logic)
+## 2. Repository 1: `VIBE` (Modular Web UI & Player Logic)
 * **Live URL:** `https://bala11krishna.github.io/VIBE/`
-* **Files:**
-  * `index.html`: Single-file HTML/CSS/JS media studio featuring:
-    * **Auto-Detected Songs-Only Repo Checklist (`discoverSongRepos` / `renderRepoChecklist` / `isSongRelatedRepo`):**
-      * Automatically queries GitHub repositories and filters out code/app repos (`vibe`, `vibe-apk`, `dox`, `*-apk`, `*.github.io`), displaying only song/media repositories (matching `song`, `music`, `audio`, `track`, `mp3`, `playlist`, `album`, `media`, `hit`, `telugu`, `hindi`, `vibe-songs`) inside `#repoChecklistBox`.
-      * Includes **☑️ Select All** (`toggleSelectAllRepos()`), **🔄 Scan** (`discoverSongRepos(true)`), and **💾 Sync Selected Repositories** (`saveSelectedReposAndSync()`).
-      * Uses `sanitizeRepoName()` (auto-converts spaces to hyphens `-` to prevent `404` errors) and case-insensitive `sameRepo()` matching (normalizes `My-songs-2` vs `My-Songs-2`).
-    * **Exact Byte-Sum Storage Meter & Repo Manager (`refreshRepoStats` / `handleManualRefresh` / `renameGitHubRepo` / `deleteGitHubRepo`):**
-      * Calculates live storage usage (`Used MB / 1000 MB`, balance MB, and visual progress bar) by summing exact file byte sizes (`song.size`) alongside GitHub API metadata (`Math.max(liveSumMB, apiReportedMB)`) so newly uploaded tracks show exact MB immediately without waiting for delayed GitHub API repo `size` caching.
-      * Includes **🔄 Refresh** (`#refreshStorageBtn` -> `handleManualRefresh()`) with live `⏳ Syncing...` feedback, **✏️ Rename Repo** (`PATCH /repos/{owner}/{repo}`, updating `localStorage` songs & playlist IDs automatically), and **🗑️ Delete Repo** (`DELETE /repos/{owner}/{repo}` with confirmation prompt; requires `delete_repo` token scope).
-    * **Cumulative Multi-File Upload Queue & Instant Count Update (`onBatchFilesSelected` / `renderBatchQueuePreview` / `startBatchGitHubUpload`):**
-      * Tapping **➕ Add Files** appends files into `selectedBatchFiles` without overwriting previous picks, showing `#batchSelectedPreview` with individual remove (`removeBatchFileAt(idx)`) and **🗑️ Clear All** (`clearBatchQueue()`).
-      * Strips leading epoch timestamps (`cleanSongDisplayName`), checks existing file SHAs before `PUT` to avoid `422` conflicts, and prepends uploaded tracks immediately to `allSongs` (`justUploaded: true`) with cache-busting (`?t=${Date.now()}`) so the top song badge (`#totalCountBadge`) updates immediately.
-    * **Per-Song 3-Dots Action Menu (`openSongOptions` / `songMenuAction` / `renameOrMoveGitHubSong`):**
-      * Every song row includes both a quick favorite heart (`toggleFavorite`) and a **`⋮` (3-dots)** bottom sheet (`#songOptionsModal`) with 7 actions: **▶️ Play Now** (`play`), **❤️ Toggle Favorite** (`fav`), **➕ Add to Custom Playlist** (`playlist`), **⬇️ Save Song Offline** (`offline`), **✏️ Rename Song on GitHub** (`rename`), **📤 Move to Another Repo** (`move`), and **🗑️ Delete from GitHub** (`delete`).
-    * **Infinite Dynamic Color Theme (`applyDynamicSongColor`):** Computes a unique golden-angle (`137.508°`) HSL accent (`--accent`, `--accent-soft`, `--accent-glow`) and dark background tint (`--bg`) per song, ensuring adjacent tracks differ by at least `28°`.
-    * **Fast Streaming & Preloading:** `jsDelivr CDN` (`toFastCdnUrl` for files `< 20 MB`) with automatic `switchToRawFallback()` to GitHub Raw, `Buffering...` indicator (`#bufferBadge`), `AbortError` handling, and background next-track preloading (`#nextPreloader`).
-    * **Duration-Matched Synced Lyrics & Timing Sync (`lrclib.net`):** Matches track duration (`±7s`) to prevent wrong-song lyrics, includes an in-app lyrics search & candidate picker modal (`openLyricsSearchModal`), live timing offset buttons (`-0.5s` / `+0.5s` via `adjustLyricsOffset`), immersive fullscreen lyrics (`toggleImmersiveLyrics`), and instant restoration of the rotating middle logo disc (`hideLyricsAndShowDisc`).
-    * **Video Studio, System PiP & Subtitles:** Supports Android System PiP (`onNativePiPChanged` toggling `body.in-system-pip` so only `#videoPlayer` fills the floating window), in-app scroll mini-PiP (`#miniPipBox`), double-tap `±10s` seek gestures, touch lock (`🔒 Lock`), `Fit`/`Zoom`/`Stretch` aspect cycling, landscape fullscreen, and external `.srt`/`.vtt` subtitles (`handleSubtitleUpload`) for both audio and video.
-    * **Audio Tools, Playlists & Token-Only Lock:** Playback speed (`0.75x`–`2.0x`), Web Audio API volume booster (`100%`, `150%`, `200%`), Sleep Timer (`15`–`60` min), full-cycle Smart Shuffle (`shuffleHistory` `Set`), A–Z / Z–A / Newest / Oldest natural sorting (`localeCompare`), playback position auto-resume (`vibe_resume_state`), offline playlist caching (`vibe-offline-v1`), permanent GitHub number/tag cleaner (`autoRenameMessySongs`), duplicate scanner (`scanDuplicates`), and **Token-Only PIN Lock & Hide** (`lockAndHideToken` / `unlockAndRevealToken`) inside Settings (`⋮`).
-  * `logo.png`: Internal app logo (displayed inside the top-left badge and rotating player disc; also supports runtime local gallery override `vibe_custom_logo`).
-  * `README.md`: Technical documentation.
-* **Critical DOM IDs & JS Functions (Required by Android Bridge):**
-  * **DOM Elements:** `#songTitle` (default `"No Song Selected"`), `#songSub` (artist/subtitle), `#playBtn`, `#nextBtn`, `#prevBtn`, `#videoPlayer`, `#videoBox`, `#discVisual`, `#lyricsWrapper`.
-  * **Global JS Variables/Functions:** `activeMedia` (active `<audio>` or `<video>` element), `isVideoMode` (boolean), `togglePlay()`, `nextSong()`, `prevSong()`, `setPlayIcons(isPlaying)`, `playExternalStream(streamUrl, fileName, mimeType)` (used by Android `Open With` intent over the local `127.0.0.1` HTTP server), and `onNativePiPChanged(isInPip)` (called by `onPictureInPictureModeChanged`).
-  * *(Rule: Never rename or remove these IDs/functions in `index.html`, and keep `navigator.mediaSession` as metadata-only without competing `play`/`pause` action handlers so it never conflicts with `MediaPlaybackService`.)*
+* **Files in `VIBE`:**
+  1. **`index.html` (~235 lines):** Clean semantic layout containing top bar, search bar (`#searchInput`), repo filter chips (`#repoFilterChips`), player stage (rotating disc `#discVisual`, video box `#videoBox`, synced lyrics box `#lyricsWrapper` + 2-row bottom control deck `.lyrics-deck`), Add/Upload view (`#view-add`), Library & Storage view (`#view-library`), persistent bottom mini-player (`#bottomMiniPlayer`), and 5 modals (`#songOptionsModal`, `#songDetailsModal`, `#lyricsSearchModal`, `#sleepModal`, `#settingsModal`). Loads `style.css?v=3` and `app.js?v=3`.
+  2. **`style.css` (~225 lines):** Complete responsive dark-slate styling, dynamic CSS variables (`--accent`, `--accent-soft`, `--accent-glow`, `--bg`), `.lyc-tag` badge styling, `.lyrics-deck` grid buttons, `.bottom-mini-player` bar, and `body.in-system-pip` full-viewport video rules.
+  3. **`app.js` (~640 lines):** Complete application logic featuring:
+     * **Per-Song 3-Dots (`⋮`) Action Sheet (`openSongOptions` / `songMenuAction`):** Every song row has a favorite toggle (`toggleFavorite`) and a `⋮` menu with 9 actions:
+       1. `play` — Play Now (`playSongById`)
+       2. `details` — Song Details (`openSongDetailsModal` / `saveSongDetails`)
+       3. `upload_lyrics` — Upload Lyrics `.lrc` / `.srt` / `.txt` (`handleSongLyricsGitHubUpload`)
+       4. `fav` — Toggle Favorite (`toggleFavorite`)
+       5. `playlist` — Add to Custom Playlist (`playlists`)
+       6. `offline` — Save Song Offline (`caches.open("vibe-offline-v1")`)
+       7. `rename` — Rename Song on GitHub (`renameOrMoveGitHubSong`)
+       8. `move` — Move Song to Another Repo (`renameOrMoveGitHubSong`)
+       9. `delete` — Delete Song from GitHub (`DELETE /repos/{owner}/{repo}/contents/{file}` with `sha`)
+     * **Per-Song Metadata Details & Cloud Sync (`openSongDetailsModal` / `saveSongDetails`):**
+       * Stores **Song Name** (`#detSongName`), **Movie / Album Name** (`#detMovieName`), **Song Singer(s)** (`#detSingerName`), **Movie Director** (`#detDirectorName`), and **Movie Year** (`#detMovieYear`) in `songDetailsMap` (`vibe_song_details_map`).
+       * Automatically syncs per-repo metadata to GitHub as **`vibe_song_details.json`** (UTF-8 Base64 via `utf8ToBase64`) and restores it during `syncAllRepositories()` even after app Clear Data.
+       * Enables searching by song, movie, singer, director, or year in `#searchInput` and displays `Movie • Singer • Year` under `#songSub`.
+     * **Multi-Source Lyrics Engine (`fetchAutoLyrics` / `savePastedLyricsToGitHub` / `handleSongLyricsGitHubUpload`):**
+       1. *Priority 1:* Local custom `.lrc` cache (`vibe_custom_lrc_*`) or companion `<SongName>.lrc` file in the song's GitHub repo (`repoLyricsMap`). Songs with saved lyrics display a small lowercase **`lyc`** badge (`.lyc-tag`) next to the song title.
+       2. *Priority 2:* Saved manual lyrics pick (`vibe_lyr_pick_*`).
+       3. *Priority 3:* **LRCLIB (`lrclib.net/api/search`)** multi-stage search using Song Details (`Song + Movie`, `Song + Singer`, `Song Name`) with word-hit and audio duration (`±4s`/`±9s`) scoring.
+       4. *Priority 4:* **Lyrics.ovh (`api.lyrics.ovh/v1/{artist}/{title}`)** fallback using Singer/Movie + Song Name.
+       5. *Priority 5:* **Google Lyrics + Quick Paste to GitHub (`openExternalGoogleLyrics` / `savePastedLyricsToGitHub`):** Opens Google lyrics search and lets the user paste copied lyrics into `#pasteLyricsArea` to save directly to GitHub as `<SongName>.lrc`.
+     * **Professional Lyrics Bottom Control Deck & Sync Fix:**
+       * Row 1: `⏪ -0.5s Slow`, tappable reset pill `0.0s` (`resetLyricsOffset()`), and `Fast +0.5s ⏩` (`adjustLyricsOffset(delta)` — persists offset per song in `vibe_lyr_offset_*` and immediately highlights/scrolls the active line via `syncActiveLyricLine(true)`).
+       * Row 2: `🔤 Size` (`toggleLyricsFontSize()`), `📋 Copy` (`copyCurrentLyrics()`), `⬆️ .LRC` (`triggerUploadLyricsForCurrentSong()`), `🔍 Find` (`openLyricsSearchModal()`), and `✕ Hide` (`hideLyricsAndShowDisc()` restores the rotating disc + `logo.png`).
+     * **Edge-Swipe Back Navigation (`window.handleNativeBack` + `popstate`):** Pushes history states (`pushNavHistoryState`) for tabs, modals, filters, fullscreen video, and immersive lyrics so Android's edge-swipe back gesture navigates cleanly inside the app instead of closing to the home screen.
+     * **Persistent Bottom Mini-Player (`#bottomMiniPlayer` / `updateBottomMiniPlayer`):** Appears above `.bottom-nav` whenever on `Add / Upload` or `Library & Storage` (or scrolled down on `Home`), showing track title, rotating thumbnail (`#miniPlayerThumb`), and `⏮️`, `▶/⏸`, `⏭️` controls.
+     * **Auto-Detected Songs-Only Repo Checklist (`discoverSongRepos` / `isSongRelatedRepo`):** Filters out code/app repos (`vibe`, `vibe-apk`, `dox`, `*-apk`, `*.github.io`), showing only song/media repositories in Settings (`⋮`) with checkboxes, **☑️ Select All** (`toggleSelectAllRepos`), **🔄 Scan**, and **💾 Sync Selected Repositories** (`saveSelectedReposAndSync`). Uses `sanitizeRepoName()` (spaces to `-`) and case-insensitive `sameRepo()`.
+     * **Exact Byte-Sum Storage Meter & Repo Manager (`refreshRepoStats` / `renameGitHubRepo` / `deleteGitHubRepo`):** Sums exact file byte sizes (`song.size`) alongside GitHub API repo size (`Math.max(sumMB, apiMB)`) for instant MB accuracy, includes **🔄 Refresh** (`handleManualRefresh`), repo rename (`PATCH /repos/{owner}/{repo}`, updating cached song URLs & repo lists), and repo delete (`DELETE /repos/{owner}/{repo}`, requiring `delete_repo` token scope).
+     * **Cumulative Multi-File Upload Queue (`onBatchFilesSelected` / `startBatchGitHubUpload`):** Supports tapping **➕ Add Files** repeatedly to queue multiple files in `selectedBatchFiles`, strips leading timestamps (`cleanSongDisplayName`), checks existing file SHAs before `PUT` to avoid `422` conflicts, and prepends uploaded tracks immediately.
+     * **Media & Security Tools:** Golden-angle (`137.508°`) infinite dynamic color per song (`applyDynamicSongColor`), `jsDelivr CDN` (`< 20 MB`) + GitHub Raw fallback (`switchToRawFallback`), next-track preloader (`#nextPreloader`), System PiP (`onNativePiPChanged`), scroll mini-PiP (`#miniPipBox`), double-tap `±10s` video seek, touch lock (`toggleVideoLock`), `Fit`/`Zoom`/`Stretch` aspect cycling (`cycleVideoFit`), `.srt`/`.vtt` subtitles (`handleSubtitleUpload`), `0.75x`–`2.0x` speed, `200%` Web Audio API booster (`ensureAudioBoost`), Sleep Timer (`setSleepTimer`), Smart Shuffle (`shuffleHistory` `Set`), natural sorting, auto-resume (`vibe_resume_state`), offline playlist cache (`vibe-offline-v1`), permanent number/tag cleaner (`autoRenameMessySongs`), duplicate scanner (`scanDuplicates`), and **Token-Only PIN Lock & Hide** (`lockAndHideToken` / `unlockAndRevealToken`).
+  4. **`logo.png`:** Internal app logo (displayed in header badge, rotating disc, and mini-player; supports local gallery override `vibe_custom_logo`).
+  5. **`README.md`:** Technical documentation.
+
+* **All `localStorage` & Cache Keys Used:**
+  * `vibe_gh_token`, `vibe_gh_user`, `vibe_gh_repos`, `vibe_discovered_repos`, `vibe_token_pin`, `vibe_songs_cache`, `vibe_song_details_map`, `vibe_repo_lyrics_map`, `vibe_repo_stats`, `vibe_playlists`, `vibe_resume_state`, `vibe_custom_logo`, `vibe_lyr_offset_<songId>`, `vibe_custom_lrc_<repo>_<song>`, `vibe_lyr_pick_<query>`, and Cache Storage `"vibe-offline-v1"`.
+
+* **Critical DOM IDs & Global JS Functions (Required by Android Bridge):**
+  * **DOM Elements:** `#songTitle` (default `"No Song Selected"`), `#songSub`, `#playBtn`, `#nextBtn`, `#prevBtn`, `#videoPlayer`, `#videoBox`, `#discVisual`, `#lyricsWrapper`.
+  * **Global JS Variables/Functions:** `activeMedia`, `isVideoMode`, `togglePlay()`, `nextSong()`, `prevSong()`, `setPlayIcons(isPlaying)`, `playExternalStream(streamUrl, fileName, mimeType)`, `onNativePiPChanged(isInPip)`, and `handleNativeBack()`.
+  * *(Rule: Never rename or remove these IDs/functions, and keep `navigator.mediaSession` as metadata-only without competing `play`/`pause` handlers so it never conflicts with `MediaPlaybackService`.)*
 
 ---
 
@@ -47,59 +66,42 @@
 * **Package Name / Application ID:** `com.bala.vibe`
 * **SDK & Build Versions:** `minSdk 24` (Android 7.0+), `targetSdk 34` (Android 14), `compileSdk 34`, Gradle `8.4`, JDK `17`, Kotlin JVM `17`.
 * **Root & Resource Files:**
-  * `build.gradle`: Project-level Gradle configuration.
-  * `settings.gradle`: Module (`:app`) and Google/MavenCentral repository definitions.
-  * `gradle.properties`: AndroidX and JVM memory flags.
+  * `build.gradle`, `settings.gradle`, `gradle.properties`, `LICENSE`, `README.md`.
   * `logo.png`: External launcher app icon & notification icon (copied to `mipmap-*/ic_launcher.png` during build).
-  * `vibe-release.jks`: Persistent release signing keystore auto-committed to the repo root so every build keeps the exact same signature.
+  * `vibe-release.jks`: Persistent release signing keystore auto-committed to repo root so every build keeps the exact same signature.
   * `app/src/main/res/xml/file_paths.xml`: `FileProvider` cache paths (`apk_updates`, `ext_apk_updates`) for safe in-app APK installation.
-  * `LICENSE`: MIT License.
-  * `README.md`: This master documentation file.
 
 ### A. Build & Auto-Update Pipeline
 * **`.github/workflows/build.yml`:**
   * Triggers on `push` to `main` and `workflow_dispatch` with `permissions: contents: write`.
-  * Sets up JDK 17 (`temurin`) and Gradle `8.4` (`gradle/actions/setup-gradle@v4` — note: repository does NOT contain a `./gradlew` wrapper script, always run `gradle assembleRelease`).
+  * Sets up JDK 17 (`temurin`) and Gradle `8.4` (`gradle/actions/setup-gradle@v4` — run `gradle assembleRelease`, no `./gradlew` wrapper script in repo).
   * Copies root `logo.png` into `app/src/main/res/mipmap-{mdpi,hdpi,xhdpi,xxhdpi,xxxhdpi}/ic_launcher.png`.
-  * **Persistent Signing Key (`Ensure Persistent Signing Key`):** Checks `if [ ! -f vibe-release.jks ]`; generates `vibe-release.jks` (`alias: vibe`, `storepass: vibe1234`, `keypass: vibe1234`) once and commits it with `[skip ci]` so all subsequent builds share the exact same certificate.
-  * Passes `GITHUB_RUN_NUMBER` to Gradle, renames the release output to `VIBE-latest.apk`, uploads artifact `VIBE-APK` with **`retention-days: 1`** (so Actions storage stays well under the 0.5 GB free tier), and publishes a GitHub Release (`softprops/action-gh-release@v2`) tagged `v1.0.${{ github.run_number }}` marked `make_latest: true`.
-* **`app/build.gradle`:**
-  * Auto-increments `versionCode` using `(System.getenv("GITHUB_RUN_NUMBER")?.toInteger() ?: 1)` and `versionName` as `"1.0.${GITHUB_RUN_NUMBER}"`.
-  * Signs `release` buildType with `../vibe-release.jks`.
-  * **In-Place Update Guarantee:** Because `applicationId`, persistent `vibe-release.jks`, and monotonically increasing `versionCode` stay consistent, new APKs install directly as an **Update** over existing installations without uninstalling or losing user data/playlists.
-  * Dependencies: `androidx.core:core-ktx:1.12.0`, `androidx.appcompat:appcompat:1.6.1`, `androidx.media:media:1.7.0`.
+  * **Persistent Signing Key:** Generates `vibe-release.jks` (`alias: vibe`, `storepass: vibe1234`, `keypass: vibe1234`) once if missing and commits with `[skip ci]`.
+  * Auto-increments `versionCode` via `GITHUB_RUN_NUMBER`, renames APK to `VIBE-latest.apk`, uploads artifact `VIBE-APK` with **`retention-days: 1`**, and publishes a GitHub Release (`softprops/action-gh-release@v2`) tagged `v1.0.${{ github.run_number }}` (`make_latest: true`).
 
 ### B. Android Source Files (`app/src/main/`)
 1. **`app/src/main/AndroidManifest.xml`:**
    * **Permissions:** `INTERNET`, `WAKE_LOCK`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MEDIA_PLAYBACK`, `POST_NOTIFICATIONS`, `REQUEST_INSTALL_PACKAGES`.
-   * **Components:**
-     * `.MainActivity` (`exported="true"`, `launchMode="singleTask"`, `supportsPictureInPicture="true"`, `configChanges="screenSize|smallestScreenSize|screenLayout|orientation"`, `MAIN`/`LAUNCHER` + `ACTION_VIEW` intent-filters for `audio/*` and `video/*` `Open With` support).
-     * `androidx.core.content.FileProvider` (`authorities="${applicationId}.fileprovider"`, `resource="@xml/file_paths"`).
-     * `.MediaPlaybackService` (`foregroundServiceType="mediaPlayback"`, `exported="false"`).
+   * **Components:** `.MainActivity` (`launchMode="singleTask"`, `supportsPictureInPicture="true"`, `configChanges="screenSize|smallestScreenSize|screenLayout|orientation"`, `MAIN`/`LAUNCHER` + `ACTION_VIEW` for `audio/*` & `video/*`), `androidx.core.content.FileProvider` (`${applicationId}.fileprovider`), and `.MediaPlaybackService` (`foregroundServiceType="mediaPlayback"`).
 2. **`app/src/main/java/com/bala/vibe/MainActivity.kt`:**
-   * Full-screen dark UI (`#06090E` status & navigation bars, action bar hidden).
-   * Requests `POST_NOTIFICATIONS` permission on Android 13+ (API 33+).
-   * **Native Multi-File Chooser (`onShowFileChooser` + `fileChooserLauncher`):** Explicitly sets `Intent.EXTRA_ALLOW_MULTIPLE = true` and parses `data.clipData` (long-press multi-select in Android file picker) as well as single `data.data` URIs.
-   * **Local Loopback HTTP Stream Server (`startLocalStreamServer` / `handleStreamClient`):** Runs a multi-threaded `ServerSocket` on `127.0.0.1` streaming directly from `ContentResolver.openFileDescriptor(uri, "r")` with `HTTP 206 Partial Content` and `Accept-Ranges: bytes` seeking support. Avoids `OutOfMemoryError` crashes when opening large local video/audio files via `playExternalStream(streamUrl, fileName, mimeType)`.
-   * **System Picture-in-Picture (`onUserLeaveHint` / `onPictureInPictureModeChanged` / `VibeBridge.enterPiP`):** Enters `16:9` PiP automatically on Home press when video is playing (or on manual `⧉ PiP` tap), calls `webView.onResume()` / `resumeTimers()` when entering PiP so video continues smoothly, and notifies JS via `onNativePiPChanged(isInPip)`.
-   * **In-App Auto-Updater (`checkForAppUpdate`):** Queries `https://api.github.com/repos/Bala11krishna/VIBE-APK/releases/latest` on startup, compares remote `tag_name` build number against installed `versionCode`, shows a `"🚀 Update Available"` dialog, downloads `VIBE-update.apk` to `cacheDir`, handles `ACTION_MANAGE_UNKNOWN_APP_SOURCES` if needed, and launches the Android package installer via `FileProvider`.
-   * **JS Bridge (`VibeBridge`):** Exposes `@JavascriptInterface fun updatePlayback(...)` sending `ACTION_UPDATE` to `MediaPlaybackService`, `@JavascriptInterface fun enterPiP()`, and wakes sleeping WebView timers (`webView.onResume()`, `webView.resumeTimers()`) whenever notification/call media actions arrive via `MediaPlaybackService.onMediaAction`.
-   * Overrides `onBackPressed()` to navigate WebView history or `moveTaskToBack(true)`.
+   * Full-screen dark UI (`#06090E`), requests `POST_NOTIFICATIONS` on Android 13+.
+   * **Native Multi-File Chooser (`onShowFileChooser` + `fileChooserLauncher`):** Sets `Intent.EXTRA_ALLOW_MULTIPLE = true` and parses `data.clipData` as well as single `data.data` URIs.
+   * **Local Loopback HTTP Stream Server (`startLocalStreamServer`):** Streams `ContentResolver.openFileDescriptor(uri, "r")` over `127.0.0.1` with `HTTP 206 Partial Content` and `Accept-Ranges: bytes` seeking support for `Open With` external files (`playExternalStream`).
+   * **System Picture-in-Picture (`onUserLeaveHint` / `onPictureInPictureModeChanged` / `VibeBridge.enterPiP`):** Enters `16:9` PiP on Home press when video is playing, resumes WebView timers inside PiP, and notifies JS via `onNativePiPChanged(isInPip)`.
+   * **Predictive Edge-Swipe Back (`OnBackPressedDispatcher`):** Calls `window.handleNativeBack()` in JS first; falls back to `webView.goBack()` or `moveTaskToBack(true)` only when on the Home root screen.
+   * **In-App Auto-Updater (`checkForAppUpdate`):** Checks `https://api.github.com/repos/Bala11krishna/VIBE-APK/releases/latest`, downloads `VIBE-update.apk` to `cacheDir`, and installs via `FileProvider`.
+   * **JS Bridge (`VibeBridge`):** Exposes `updatePlayback(...)` and `enterPiP()`, and wakes sleeping WebView timers on notification/call media actions.
 3. **`app/src/main/java/com/bala/vibe/MediaPlaybackService.kt`:**
-   * Foreground service with notification channel `vibe_media_channel` (`NOTIF_ID = 101`).
-   * **Background Stability (`PARTIAL_WAKE_LOCK`):** Holds `VIBE::PlaybackWakeLock` while `isPlaying == true` (with a 6-hour safety timeout) and releases it on pause/destroy so playback continues during gaming or screen-off.
-   * **Call Auto-Pause & Auto-Resume:** Uses `TelephonyCallback` (Android 12+) / `PhoneStateListener` (older Android) to detect `CALL_STATE_RINGING` / `CALL_STATE_OFFHOOK` (pauses playback and sets `pausedByCall = true`) and `CALL_STATE_IDLE` (automatically resumes playback when the call ends, without stealing WebView audio focus).
-   * Manages `MediaSessionCompat("VibeMediaSession")` and `MediaStyle` notification with Previous (`ACTION_PREV`), Play/Pause (`ACTION_PLAY_PAUSE`), and Next (`ACTION_NEXT`).
+   * Foreground media service (`vibe_media_channel`, `NOTIF_ID = 101`) holding `PARTIAL_WAKE_LOCK` (`VIBE::PlaybackWakeLock`) during playback, handling call auto-pause/auto-resume via `TelephonyCallback` / `PhoneStateListener` (without calling `AudioManager.requestAudioFocus`), and managing `MediaSessionCompat` + `MediaStyle` notification controls (`Prev`, `Play/Pause`, `Next`).
 
 ---
 
 ## 4. Maintenance Rules & Future Compatibility
-* **Changing Logos:** Both repos use the exact filename `logo.png` (`VIBE/logo.png` for inside UI, `VIBE-APK/logo.png` for external app icon). On mobile, delete the old file first, rename the chosen image to `logo.png` locally, and upload.
-* **Naming New Music Repositories:** Include a music keyword (`song`, `music`, `audio`, `track`, `mp3`, `playlist`, `album`, `media`, `hit`, `telugu`, `hindi`, or `vibe-songs` — e.g., `My-Songs-3`) so the Settings auto-discovery checklist (`isSongRelatedRepo`) automatically detects and displays it.
-* **Future Android Versions (Android 15/16/17+):** Currently targets SDK 34. If future Android versions enforce stricter Edge-to-Edge insets or Play Store targetSdk requirements, update `compileSdk`/`targetSdk` in `app/build.gradle` and add `ViewCompat.setOnApplyWindowInsetsListener` in `MainActivity.kt`.
-* **Audio Focus Rule:** Do NOT call `AudioManager.requestAudioFocus(...)` inside `MediaPlaybackService.kt`, because Chromium WebView treats external audio focus requests as a competing app and pauses `<audio>` after 1ms. Keep call detection on `TelephonyCallback` / `PhoneStateListener`.
-* **Activity Lifecycle & PiP Rule:** Do not force `webView.onResume()` inside Activity `onPause()` unconditionally (keep it inside `onPictureInPictureModeChanged(true)`), and keep `WAKE_LOCK` permission declared whenever `PARTIAL_WAKE_LOCK` is used.
-* **GitHub Actions Storage Rule:** Keep `retention-days: 1` on `actions/upload-artifact` and repository Actions General settings so build artifacts expire after 24 hours without exhausting the `0.5 GB` free storage limit (permanent APKs remain stored in **GitHub Releases**).
+* **Changing Logos:** Both repos use the exact filename `logo.png` (`VIBE/logo.png` for inside UI, `VIBE-APK/logo.png` for external app icon).
+* **Naming New Music Repositories:** Include a music keyword (`song`, `music`, `audio`, `track`, `mp3`, `playlist`, `album`, `media`, `hit`, `telugu`, `hindi`, or `vibe-songs` — e.g., `My-Songs-3`) so the Settings auto-discovery checklist (`isSongRelatedRepo`) automatically detects it.
+* **GitHub Token Permissions:** Must include `repo` scope (for uploading songs, saving `.lrc` lyrics, saving `vibe_song_details.json`, and renaming repos) plus `delete_repo` scope if deleting entire repositories from the app.
+* **Future Android Versions (Android 15/16/17+):** Currently targets SDK 34. When updating `compileSdk`/`targetSdk` in `app/build.gradle` for future Android versions, add `ViewCompat.setOnApplyWindowInsetsListener` in `MainActivity.kt` if strict edge-to-edge padding is required.
+* **Audio Focus & PiP Rules:** Never call `AudioManager.requestAudioFocus(...)` inside `MediaPlaybackService.kt` (it pauses Chromium WebView `<audio>`), never force `webView.onResume()` unconditionally in Activity `onPause()`, and keep `retention-days: 1` on `actions/upload-artifact` so Actions storage stays within the `0.5 GB` free limit.
 
 ---
 
