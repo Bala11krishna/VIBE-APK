@@ -102,6 +102,7 @@ class MainActivity : AppCompatActivity() {
 
         requestRuntimePermissions()
         configureWebView()
+        bindMediaServiceActions()
         setupBackNavigation()
 
         try {
@@ -118,6 +119,27 @@ class MainActivity : AppCompatActivity() {
         setIntent(intent)
         prepareExternalStreamScript(intent)
         dispatchPendingExternalStream()
+    }
+
+    private fun bindMediaServiceActions() {
+        MediaPlaybackService.onMediaAction = { action ->
+            mainHandler.post {
+                val js = when (action) {
+                    "play" -> "if (window.activeMedia && window.activeMedia.src) { window.activeMedia.play().catch(function(){}); setPlayIcons && setPlayIcons(true); }"
+                    "pause" -> "if (window.activeMedia) { window.activeMedia.pause(); setPlayIcons && setPlayIcons(false); }"
+                    "toggle" -> "if (typeof togglePlay === 'function') togglePlay();"
+                    "next" -> "if (typeof nextSong === 'function') nextSong();"
+                    "prev" -> "if (typeof prevSong === 'function') prevSong();"
+                    else -> ""
+                }
+                if (js.isNotEmpty()) {
+                    try {
+                        webView.resumeTimers()
+                        webView.evaluateJavascript(js, null)
+                    } catch (_: Exception) { }
+                }
+            }
+        }
     }
 
     private fun requestRuntimePermissions() {
@@ -393,7 +415,7 @@ class MainActivity : AppCompatActivity() {
             } catch (_: Exception) {
                 isEnteringPip = false
             }
-            mainHandler.postDelayed({ isEnteringPip = false }, 1200)
+            mainHandler.postDelayed({ isEnteringPip = false }, 1500)
         }
     }
 
@@ -438,7 +460,7 @@ class MainActivity : AppCompatActivity() {
                 if (typeof window.onNativePiPChanged === 'function') {
                   window.onNativePiPChanged($pipFlag);
                 }
-                if ((window.isVideoMode || isVideoMode) && window.videoPlayer) {
+                if ((window.isVideoMode || isVideoMode) && window.videoPlayer && window.videoPlayer.src) {
                   var vb = document.getElementById('videoBox');
                   if (vb) {
                     vb.style.display = 'block';
@@ -448,7 +470,7 @@ class MainActivity : AppCompatActivity() {
                   if (dv) dv.style.display = 'none';
                   window.videoPlayer.muted = false;
                   window.videoPlayer.volume = 1.0;
-                  if (window.videoPlayer.src && window.videoPlayer.paused) {
+                  if (window.videoPlayer.paused) {
                     window.videoPlayer.play().catch(function(){});
                   }
                 }
@@ -475,7 +497,7 @@ class MainActivity : AppCompatActivity() {
                 webView.evaluateJavascript(
                     """
                     document.body.classList.remove('in-system-pip');
-                    if (window.isVideoMode && window.videoPlayer && window.videoPlayer.src) {
+                    if ((window.isVideoMode || isVideoMode) && window.videoPlayer && window.videoPlayer.src) {
                       var vb = document.getElementById('videoBox');
                       if (vb) {
                         vb.style.display = 'block';
@@ -497,6 +519,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        MediaPlaybackService.onMediaAction = null
         try { streamServerSocket?.close() } catch (_: Exception) { }
         super.onDestroy()
     }
