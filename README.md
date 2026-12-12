@@ -17,9 +17,14 @@
 ## 2. Repository 1: `VIBE` (Modular Web UI & Player Logic)
 * **Live URL:** `https://bala11krishna.github.io/VIBE/`
 * **Files in `VIBE`:**
-  1. **`index.html` (~235 lines):** Clean semantic layout containing top bar, search bar (`#searchInput`), repo filter chips (`#repoFilterChips`), player stage (rotating disc `#discVisual`, video box `#videoBox`, synced lyrics box `#lyricsWrapper` + 2-row bottom control deck `.lyrics-deck`), Add/Upload view (`#view-add`), Library & Storage view (`#view-library`), persistent bottom mini-player (`#bottomMiniPlayer`), and 5 modals (`#songOptionsModal`, `#songDetailsModal`, `#lyricsSearchModal`, `#sleepModal`, `#settingsModal`). Loads `style.css?v=3` and `app.js?v=3`.
-  2. **`style.css` (~225 lines):** Complete responsive dark-slate styling, dynamic CSS variables (`--accent`, `--accent-soft`, `--accent-glow`, `--bg`), `.lyc-tag` badge styling, `.lyrics-deck` grid buttons, `.bottom-mini-player` bar, and `body.in-system-pip` full-viewport video rules.
-  3. **`app.js` (~640 lines):** Complete application logic featuring:
+  1. **`index.html` (~245 lines):** Clean semantic layout containing top bar, search bar (`#searchInput`), repo filter chips (`#repoFilterChips`), player stage (reactive dotted-ring & floating-notes disc `#discVisual` with `#discSpinner`, video box `#videoBox`, synced lyrics box `#lyricsWrapper` + 2-row bottom control deck `.lyrics-deck`), Add/Upload view (`#view-add`), Library & Storage view (`#view-library`), persistent bottom mini-player (`#bottomMiniPlayer`), and 5 modals (`#songOptionsModal`, `#songDetailsModal`, `#lyricsSearchModal`, `#sleepModal`, `#settingsModal` including auto-coupled 8D inputs `#d8SpeedBox` & `#d8DepthBox`). Loads `style.css?v=5` and `app.js?v=5`.
+  2. **`style.css` (~230 lines):** Complete responsive dark-slate styling, dynamic CSS variables (`--accent`, `--accent-soft`, `--accent-glow`, `--bg`), beat-reactive CSS variables (`--pulse-scale`, `--pulse-spread`, `--ring-scale`, `--ring-spin`), `.disc-spikes` concentric dotted ring, `.floating-note` (`.n1`–`.n5`, `@keyframes noteFloat`), `.coupled-8d-grid` boxes, `.lyc-tag` badge styling, `.lyrics-deck` grid buttons, `.bottom-mini-player` bar, and `body.in-system-pip` full-viewport video rules.
+  3. **`app.js` (~660 lines):** Complete application logic featuring:
+     * **Auto-Coupled 8D Audio Surround Effect (`toggle8DAudio` / `update8DPannerLoop` / `on8DSpeedInput` / `on8DDepthInput` / `sync8DInputsUI` / `pannerNode`):**
+       * Toggled via `#audio8dBtn` (`🎧 8D`) in `.quick-tools`; pans stereo audio left-to-right via Web Audio API `StereoPannerNode` connected after `GainNode` in `ensureAudioBoost()`, with safe fallback if stream/CORS blocks Web Audio routing.
+       * Configured inside Settings (`⋮`) via `#d8SpeedBox` (`0.2`–`10.0`, default `2.0`) and `#d8DepthBox` (`10%`–`100%`, default `80%`) with proportional auto-coupling (`on8DDepthInput` auto-adjusts `d8SpeedVal` and `on8DSpeedInput` auto-adjusts `d8DepthVal`), persisted in `vibe_8d_speed` and `vibe_8d_depth`.
+     * **Beat-Reactive Dotted Ring & Floating Musical Notes (`startDiscPulseLoop` / `mountFloatingNotes`):**
+       * Mounts 5 floating note glyphs (`♪`, `♫`, `𝄞`, `♪`, `♫` with `.n1`–`.n5`) inside `#discVisual` and combines Web Audio `AnalyserNode` frequency energy (with smooth sine-wave fallback when CORS restricts analyser output) during playback to pulse `--pulse-scale`, `--pulse-spread`, `--ring-scale`, and `--ring-spin` on `.disc-spikes` while rotating `#discSpinner`.
      * **Per-Song 3-Dots (`⋮`) Action Sheet (`openSongOptions` / `songMenuAction`):** Every song row has a favorite toggle (`toggleFavorite`) and a `⋮` menu with 9 actions:
        1. `play` — Play Now (`playSongById`)
        2. `details` — Song Details (`openSongDetailsModal` / `saveSongDetails`)
@@ -53,7 +58,7 @@
   5. **`README.md`:** Technical documentation.
 
 * **All `localStorage` & Cache Keys Used:**
-  * `vibe_gh_token`, `vibe_gh_user`, `vibe_gh_repos`, `vibe_discovered_repos`, `vibe_token_pin`, `vibe_songs_cache`, `vibe_song_details_map`, `vibe_repo_lyrics_map`, `vibe_repo_stats`, `vibe_playlists`, `vibe_resume_state`, `vibe_custom_logo`, `vibe_lyr_offset_<songId>`, `vibe_custom_lrc_<repo>_<song>`, `vibe_lyr_pick_<query>`, and Cache Storage `"vibe-offline-v1"`.
+  * `vibe_gh_token`, `vibe_gh_user`, `vibe_gh_repos`, `vibe_discovered_repos`, `vibe_token_pin`, `vibe_songs_cache`, `vibe_song_details_map`, `vibe_repo_lyrics_map`, `vibe_repo_stats`, `vibe_playlists`, `vibe_resume_state`, `vibe_custom_logo`, `vibe_8d_speed`, `vibe_8d_depth`, `vibe_lyr_offset_<songId>`, `vibe_custom_lrc_<repo>_<song>`, `vibe_lyr_pick_<query>`, and Cache Storage `"vibe-offline-v1"`.
 
 * **Critical DOM IDs & Global JS Functions (Required by Android Bridge):**
   * **DOM Elements:** `#songTitle` (default `"No Song Selected"`), `#songSub`, `#playBtn`, `#nextBtn`, `#prevBtn`, `#videoPlayer`, `#videoBox`, `#discVisual`, `#lyricsWrapper`.
