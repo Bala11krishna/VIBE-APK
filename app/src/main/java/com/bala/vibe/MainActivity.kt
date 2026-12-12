@@ -1,6 +1,7 @@
 package com.bala.vibe
 
 import android.Manifest
+import android.app.Activity
 import android.app.AlertDialog
 import android.app.PictureInPictureParams
 import android.content.Intent
@@ -48,9 +49,34 @@ class MainActivity : AppCompatActivity() {
     private val fileChooserLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        val results = WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data)
-        fileUploadCallback?.onReceiveValue(results)
+        val callback = fileUploadCallback ?: return@registerForActivityResult
         fileUploadCallback = null
+
+        if (result.resultCode != Activity.RESULT_OK || result.data == null) {
+            callback.onReceiveValue(null)
+            return@registerForActivityResult
+        }
+
+        val data = result.data!!
+        val uris = mutableListOf<Uri>()
+
+        // 1. Multiple files selected via long-press (clipData)
+        val clipData = data.clipData
+        if (clipData != null) {
+            for (i in 0 until clipData.itemCount) {
+                clipData.getItemAt(i)?.uri?.let { uris.add(it) }
+            }
+        } else if (data.data != null) {
+            // 2. Single file selected
+            uris.add(data.data!!)
+        }
+
+        if (uris.isNotEmpty()) {
+            callback.onReceiveValue(uris.toTypedArray())
+        } else {
+            val fallback = WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data)
+            callback.onReceiveValue(fallback)
+        }
     }
 
     private val unknownSourcesLauncher = registerForActivityResult(
@@ -176,11 +202,26 @@ class MainActivity : AppCompatActivity() {
             ): Boolean {
                 fileUploadCallback?.onReceiveValue(null)
                 fileUploadCallback = filePathCallback
-                val intent = fileChooserParams?.createIntent() ?: Intent(Intent.ACTION_GET_CONTENT).apply {
-                    type = "*/*"
+
+                val allowMultiple = fileChooserParams?.mode == FileChooserParams.MODE_OPEN_MULTIPLE
+                val acceptTypes = fileChooserParams?.acceptTypes?.filter { it.isNotBlank() }?.toTypedArray()
+
+                val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                    if (!acceptTypes.isNullOrEmpty()) {
+                        putExtra(Intent.EXTRA_MIME_TYPES, acceptTypes)
+                    } else {
+                        putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("audio/*", "video/*", "image/*", "*/*"))
+                    }
+                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, allowMultiple || true)
                 }
-                fileChooserLauncher.launch(intent)
+                try {
+                    fileChooserLauncher.launch(Intent.createChooser(intent, "Select Audio/Video Files"))
+                } catch (_: Exception) {
+                    fileUploadCallback = null
+                    return false
+                }
                 return true
             }
         }
