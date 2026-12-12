@@ -1,12 +1,12 @@
 # VIBE Music Player - Master Technical Blueprint & AI Context
 
-నా VIBE మ్యూజిక్ & వీడియో ప్లేయర్ యాప్‌ను అప్‌డేట్/మెయింటెయిన్ చేయాలి. నాకు కోడ్ వివరాలు గుర్తుండవు కాబట్టి, నన్ను మళ్ళీ అడగకుండా ఈ ఫైల్‌లోని పూర్తి ఆర్కిటెక్చర్, ఫైల్ స్ట్రక్చర్, ఫంక్షన్ పేర్లు మరియు నియమాల ప్రకారం నేరుగా కోడ్ అప్‌డేట్ చేయండి:
+నా VIBE మ్యూజిక్ & వీడియో ప్లేయర్ యాప్‌ను అప్‌డేట్/మెయింటెయిన్ చేయాలి. నాకు కోడ్ వివరాలు గుర్తుండవు కాబట్టి, నన్ను మళ్ళీ అడగకుండా ఈ ఫైల్‌లోని పూర్తి ఆర్కిటెక్చర్, ఫైల్ స్ట్రక్చర్, ఫంక్షన్ పేర్లు, సమస్యల పరిష్కార గైడ్ మరియు నియమాల ప్రకారం నేరుగా కోడ్ అప్‌డేట్ చేయండి:
 
 ---
 
 ## 1. System Architecture Overview
-* **App Type:** Hybrid Android WebView Wrapper + Native Loopback HTTP Media Streamer + Foreground Media Service + System PiP + In-App Auto-Updater.
-* **Development Workflow:** Built & maintained entirely from an Android smartphone via GitHub Web UI + GitHub Actions (No PC/local Android Studio).
+* **App Type:** Hybrid Android WebView Wrapper + Native Loopback HTTP Media Streamer (`127.0.0.1` with HTTP `206 Partial Content` & `Range` support) + Foreground Media Service (`MediaPlaybackService`) + System Picture-in-Picture (PiP) + In-App Auto-Updater.
+* **Development Workflow:** Built & maintained 100% from an Android smartphone via GitHub Web UI + GitHub Actions (No PC/local Android Studio).
 * **Two-Repo Split Design:**
   1. **`VIBE` (Web UI Repo — Modular 3-File Web App):** Live via GitHub Pages at `https://bala11krishna.github.io/VIBE/`. Split into `index.html`, `style.css`, and `app.js` for fast mobile editing and browser caching. UI/player changes here update the app live without rebuilding the APK.
   2. **`VIBE-APK` (Android Wrapper Repo):** Builds signed `.apk` artifacts via GitHub Actions and automatically publishes GitHub Releases (`v1.0.<run_number>`) for one-tap in-app updates.
@@ -17,14 +17,18 @@
 ## 2. Repository 1: `VIBE` (Modular Web UI & Player Logic)
 * **Live URL:** `https://bala11krishna.github.io/VIBE/`
 * **Files in `VIBE`:**
-  1. **`index.html` (~245 lines):** Clean semantic layout containing top bar, search bar (`#searchInput`), repo filter chips (`#repoFilterChips`), player stage (reactive dotted-ring & floating-notes disc `#discVisual` with `#discSpinner`, video box `#videoBox`, synced lyrics box `#lyricsWrapper` + 2-row bottom control deck `.lyrics-deck`), Add/Upload view (`#view-add`), Library & Storage view (`#view-library`), persistent bottom mini-player (`#bottomMiniPlayer`), and 5 modals (`#songOptionsModal`, `#songDetailsModal`, `#lyricsSearchModal`, `#sleepModal`, `#settingsModal` including auto-coupled 8D inputs `#d8SpeedBox` & `#d8DepthBox`). Loads `style.css?v=5` and `app.js?v=5`.
-  2. **`style.css` (~230 lines):** Complete responsive dark-slate styling, dynamic CSS variables (`--accent`, `--accent-soft`, `--accent-glow`, `--bg`), beat-reactive CSS variables (`--pulse-scale`, `--pulse-spread`, `--ring-scale`, `--ring-spin`), `.disc-spikes` concentric dotted ring, `.floating-note` (`.n1`–`.n5`, `@keyframes noteFloat`), `.coupled-8d-grid` boxes, `.lyc-tag` badge styling, `.lyrics-deck` grid buttons, `.bottom-mini-player` bar, and `body.in-system-pip` full-viewport video rules.
-  3. **`app.js` (~660 lines):** Complete application logic featuring:
+  1. **`index.html` (~245 lines):** Clean semantic layout containing top bar, search bar (`#searchInput`), repo filter chips (`#repoFilterChips`), player stage (reactive dotted-ring & floating-notes disc `#discVisual` with `#discSpinner`, video box `#videoBox` with `#videoPlayer`, synced lyrics box `#lyricsWrapper` + 2-row bottom control deck `.lyrics-deck`), Add/Upload view (`#view-add`), Library & Storage view (`#view-library`), persistent bottom mini-player (`#bottomMiniPlayer`), and 5 modals (`#songOptionsModal`, `#songDetailsModal`, `#lyricsSearchModal`, `#sleepModal`, `#settingsModal` including auto-coupled 8D inputs `#d8SpeedBox` & `#d8DepthBox`). Loads `style.css?v=5` and `app.js?v=5`.
+  2. **`style.css` (~235 lines):** Complete responsive dark-slate styling, dynamic CSS variables (`--accent`, `--accent-soft`, `--accent-glow`, `--bg`), beat-reactive CSS variables (`--pulse-scale`, `--pulse-spread`, `--ring-scale`, `--ring-spin`), `.disc-spikes` concentric dotted ring, `.floating-note` (`.n1`–`.n5`, `@keyframes noteFloat`), `.coupled-8d-grid` boxes, `.lyc-tag` badge styling, `.lyrics-deck` grid buttons, `.bottom-mini-player` bar, and `body.in-system-pip` full-viewport video rules (`z-index: 999999`) with GPU frame acceleration (`transform: translateZ(0)`, `will-change: transform`, `backface-visibility: hidden`).
+  3. **`app.js` (~680 lines):** Complete application logic featuring:
      * **Auto-Coupled 8D Audio Surround Effect (`toggle8DAudio` / `update8DPannerLoop` / `on8DSpeedInput` / `on8DDepthInput` / `sync8DInputsUI` / `pannerNode`):**
        * Toggled via `#audio8dBtn` (`🎧 8D`) in `.quick-tools`; pans stereo audio left-to-right via Web Audio API `StereoPannerNode` connected after `GainNode` in `ensureAudioBoost()`, with safe fallback if stream/CORS blocks Web Audio routing.
        * Configured inside Settings (`⋮`) via `#d8SpeedBox` (`0.2`–`10.0`, default `2.0`) and `#d8DepthBox` (`10%`–`100%`, default `80%`) with proportional auto-coupling (`on8DDepthInput` auto-adjusts `d8SpeedVal` and `on8DSpeedInput` auto-adjusts `d8DepthVal`), persisted in `vibe_8d_speed` and `vibe_8d_depth`.
      * **Beat-Reactive Dotted Ring & Floating Musical Notes (`startDiscPulseLoop` / `mountFloatingNotes`):**
        * Mounts 5 floating note glyphs (`♪`, `♫`, `𝄞`, `♪`, `♫` with `.n1`–`.n5`) inside `#discVisual` and combines Web Audio `AnalyserNode` frequency energy (with smooth sine-wave fallback when CORS restricts analyser output) during playback to pulse `--pulse-scale`, `--pulse-spread`, `--ring-scale`, and `--ring-spin` on `.disc-spikes` while rotating `#discSpinner`.
+     * **PiP Continuity & Video Audio Stability (`window.onNativePiPChanged` / `triggerSystemPiP` / `setupMediaMode` / `window.playExternalStream`):**
+       * Tracks `savedPipVideoTime` continuously during video playback (`updateTimeUI`) and restores it upon exiting PiP if `Math.abs(videoEl.currentTime - savedPipVideoTime) > 1.2` without resetting to the home tab or restarting from `0:00`.
+       * Keeps `window.isVideoMode`, `window.activeMedia`, and `window.videoPlayer` synchronized, blocks `switchTab` while `document.body.classList.contains("in-system-pip")`, and sets `videoEl.muted = false; videoEl.volume = 1.0;` for both internal and external File Manager videos.
+       * Skips Web Audio `AudioContext` capture on external File Manager streams (`allowAudioGraph = false` in `playExternalStream`, tracked via `activeExternalMediaUrl` and `window.__pendingExternalMedia`) and on `<video>` elements so audio never mutes or stalls.
      * **Per-Song 3-Dots (`⋮`) Action Sheet (`openSongOptions` / `songMenuAction`):** Every song row has a favorite toggle (`toggleFavorite`) and a `⋮` menu with 9 actions:
        1. `play` — Play Now (`playSongById`)
        2. `details` — Song Details (`openSongDetailsModal` / `saveSongDetails`)
@@ -70,6 +74,7 @@
 ## 3. Repository 2: `VIBE-APK` (Android Native Wrapper)
 * **Package Name / Application ID:** `com.bala.vibe`
 * **SDK & Build Versions:** `minSdk 24` (Android 7.0+), `targetSdk 34` (Android 14), `compileSdk 34`, Gradle `8.4`, JDK `17`, Kotlin JVM `17`.
+* **Dependencies (`app/build.gradle`):** `androidx.core:core-ktx:1.12.0`, `androidx.appcompat:appcompat:1.6.1`, `androidx.media:media:1.7.0`.
 * **Root & Resource Files:**
   * `build.gradle`, `settings.gradle`, `gradle.properties`, `LICENSE`, `README.md`.
   * `logo.png`: External launcher app icon & notification icon (copied to `mipmap-*/ic_launcher.png` during build).
@@ -87,26 +92,40 @@
 ### B. Android Source Files (`app/src/main/`)
 1. **`app/src/main/AndroidManifest.xml`:**
    * **Permissions:** `INTERNET`, `WAKE_LOCK`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MEDIA_PLAYBACK`, `POST_NOTIFICATIONS`, `REQUEST_INSTALL_PACKAGES`.
-   * **Components:** `.MainActivity` (`launchMode="singleTask"`, `supportsPictureInPicture="true"`, `configChanges="screenSize|smallestScreenSize|screenLayout|orientation"`, `MAIN`/`LAUNCHER` + `ACTION_VIEW` for `audio/*` & `video/*`), `androidx.core.content.FileProvider` (`${applicationId}.fileprovider`), and `.MediaPlaybackService` (`foregroundServiceType="mediaPlayback"`).
+   * **Components:** `.MainActivity` (`launchMode="singleTask"`, `supportsPictureInPicture="true"`, `configChanges="screenSize|smallestScreenSize|screenLayout|orientation|uiMode"`, `MAIN`/`LAUNCHER` + `ACTION_VIEW` for `audio/*` & `video/*`), `androidx.core.content.FileProvider` (`${applicationId}.fileprovider`), and `.MediaPlaybackService` (`foregroundServiceType="mediaPlayback"`).
 2. **`app/src/main/java/com/bala/vibe/MainActivity.kt`:**
    * Full-screen dark UI (`#06090E`), requests `POST_NOTIFICATIONS` on Android 13+.
    * **Native Multi-File Chooser (`onShowFileChooser` + `fileChooserLauncher`):** Sets `Intent.EXTRA_ALLOW_MULTIPLE = true` and parses `data.clipData` as well as single `data.data` URIs.
-   * **Local Loopback HTTP Stream Server (`startLocalStreamServer`):** Streams `ContentResolver.openFileDescriptor(uri, "r")` over `127.0.0.1` with `HTTP 206 Partial Content` and `Accept-Ranges: bytes` seeking support for `Open With` external files (`playExternalStream`).
-   * **System Picture-in-Picture (`onUserLeaveHint` / `onPictureInPictureModeChanged` / `VibeBridge.enterPiP`):** Enters `16:9` PiP on Home press when video is playing, resumes WebView timers inside PiP, and notifies JS via `onNativePiPChanged(isInPip)`.
+   * **Deferred "Open With" & Local Loopback HTTP Stream Server (`prepareExternalStreamScript` / `dispatchPendingExternalStream` / `ensureStreamServerStarted` / `handleStreamClient`):** Queues incoming `ACTION_VIEW` intents until `onPageFinished` (`pageReady = true`) and streams `ContentResolver.openFileDescriptor(uri, "r")` over `127.0.0.1` with `HTTP 206 Partial Content` and `Accept-Ranges: bytes` seeking support wrapped in `try/catch` guards.
+   * **Debounced System Picture-in-Picture (`launchPipIfPossible` / `onUserLeaveHint` / `onPictureInPictureModeChanged` / `applyVideoStateAfterTransition`):** Uses `isEnteringPip` (`1600ms` guard) to prevent double-triggering PiP, applies `.in-system-pip` and video resume both immediately and after `250ms` delay, and restores video state on `onResume()`.
+   * **Media Service Callback Binding (`bindMediaServiceActions`):** Connects `MediaPlaybackService.onMediaAction` (`play`, `pause`, `toggle`, `next`, `prev`) to WebView player controls.
    * **Predictive Edge-Swipe Back (`OnBackPressedDispatcher`):** Calls `window.handleNativeBack()` in JS first; falls back to `webView.goBack()` or `moveTaskToBack(true)` only when on the Home root screen.
    * **In-App Auto-Updater (`checkForAppUpdate`):** Checks `https://api.github.com/repos/Bala11krishna/VIBE-APK/releases/latest`, downloads `VIBE-update.apk` to `cacheDir`, and installs via `FileProvider`.
-   * **JS Bridge (`VibeBridge`):** Exposes `updatePlayback(...)` and `enterPiP()`, and wakes sleeping WebView timers on notification/call media actions.
+   * **JS Bridge (`VibeBridge`):** Exposes `updatePlayback(...)` and `enterPiP()`.
 3. **`app/src/main/java/com/bala/vibe/MediaPlaybackService.kt`:**
    * Foreground media service (`vibe_media_channel`, `NOTIF_ID = 101`) holding `PARTIAL_WAKE_LOCK` (`VIBE::PlaybackWakeLock`) during playback, handling call auto-pause/auto-resume via `TelephonyCallback` / `PhoneStateListener` (without calling `AudioManager.requestAudioFocus`), and managing `MediaSessionCompat` + `MediaStyle` notification controls (`Prev`, `Play/Pause`, `Next`).
 
 ---
 
-## 4. Maintenance Rules & Future Compatibility
-* **Changing Logos:** Both repos use the exact filename `logo.png` (`VIBE/logo.png` for inside UI, `VIBE-APK/logo.png` for external app icon).
-* **Naming New Music Repositories:** Include a music keyword (`song`, `music`, `audio`, `track`, `mp3`, `playlist`, `album`, `media`, `hit`, `telugu`, `hindi`, or `vibe-songs` — e.g., `My-Songs-3`) so the Settings auto-discovery checklist (`isSongRelatedRepo`) automatically detects it.
-* **GitHub Token Permissions:** Must include `repo` scope (for uploading songs, saving `.lrc` lyrics, saving `vibe_song_details.json`, and renaming repos) plus `delete_repo` scope if deleting entire repositories from the app.
-* **Future Android Versions (Android 15/16/17+):** Currently targets SDK 34. When updating `compileSdk`/`targetSdk` in `app/build.gradle` for future Android versions, add `ViewCompat.setOnApplyWindowInsetsListener` in `MainActivity.kt` if strict edge-to-edge padding is required.
-* **Audio Focus & PiP Rules:** Never call `AudioManager.requestAudioFocus(...)` inside `MediaPlaybackService.kt` (it pauses Chromium WebView `<audio>`), never force `webView.onResume()` unconditionally in Activity `onPause()`, and keep `retention-days: 1` on `actions/upload-artifact` so Actions storage stays within the `0.5 GB` free limit.
+## 4. Quick Regression & Troubleshooting Playbook (Do Not Break These!)
+If any future update re-introduces a past issue, fix it immediately using this exact checklist:
+
+1. **PiP Shows Full App UI Instead of Video Only:**
+   * Verify `style.css` still has `body.in-system-pip` hiding `.topbar, .bottom-nav, .bottom-mini-player, .disc-wrap, #lyricsWrapper` with `!important` and forcing `#videoBox` + `#videoPlayer` to `100vw x 100vh` (`z-index: 999999`) with `transform: translateZ(0); will-change: transform; backface-visibility: hidden;`.
+   * Verify `onPictureInPictureModeChanged` in `MainActivity.kt` toggles `document.body.classList.add('in-system-pip')` / `remove('in-system-pip')`.
+2. **Video Pauses/Freezes When Clicking `⧉ PiP` or Home, or Restarts from `0:00` / Home on Return:**
+   * Keep `uiMode` in `AndroidManifest.xml` `<activity android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|uiMode">`.
+   * Keep `isEnteringPip` debounce in `MainActivity.kt` so `launchPipIfPossible()` and `onUserLeaveHint()` do not double-trigger PiP.
+   * Keep `applyVideoStateAfterTransition` (`immediate + 250ms` delay) and never call `webView.loadUrl(...)` or `switchTab('home')` inside PiP transitions or `onResume`.
+   * Keep `savedPipVideoTime` restore logic in `window.onNativePiPChanged` and `keepExistingSrc` protection in `setupMediaMode`.
+3. **"Open With" from File Manager Closes App After 1ms or Has No Audio:**
+   * Keep `prepareExternalStreamScript`, `resolveDisplayName`, `ensureStreamServerStarted`, and `handleStreamClient` wrapped in `try/catch` inside `MainActivity.kt`.
+   * Keep `pendingExternalScript` queued until `pageReady == true` so `playExternalStream` runs after Web UI is ready.
+   * In `app.js`, keep `allowAudioGraph = false` for external File Manager streams (`playExternalStream`) and keep `videoEl.muted = false; videoEl.volume = 1.0;`.
+4. **Maintenance Rules & Future Android Compatibility:**
+   * Both repos use `logo.png` (`VIBE/logo.png` for inside UI, `VIBE-APK/logo.png` for external app icon).
+   * Name new music repos with a music keyword (`song`, `music`, `audio`, `track`, `mp3`, `playlist`, `album`, `media`, `hit`, `telugu`, `hindi`, or `vibe-songs`) so `isSongRelatedRepo` auto-detects them.
+   * Never call `AudioManager.requestAudioFocus(...)` inside `MediaPlaybackService.kt`, keep `retention-days: 1` on `actions/upload-artifact`, and add `ViewCompat.setOnApplyWindowInsetsListener` in `MainActivity.kt` if targeting Android 15+ (`targetSdk 35+`) later.
 
 ---
 
