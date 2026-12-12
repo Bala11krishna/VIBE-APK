@@ -49,6 +49,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var webView: WebView
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private var isInPipMode = false
+    private var pageReady = false
+    private var pendingExternalCall: String? = null
 
     private var streamServerSocket: ServerSocket? = null
     private var streamPort: Int = 0
@@ -93,17 +95,26 @@ class MainActivity : AppCompatActivity() {
         requestRuntimePermissions()
         configureWebView()
         setupBackNavigation()
-        startService(Intent(this, MediaPlaybackService::class.java))
+
+        try {
+            startService(Intent(this, MediaPlaybackService::class.java))
+        } catch (_: Exception) { }
+
+        if (intent?.action == Intent.ACTION_VIEW && intent?.data != null) {
+            prepareExternalStreamScript(intent)
+        }
 
         webView.loadUrl("https://bala11krishna.github.io/VIBE/")
-        handleIncomingMediaIntent(intent)
         checkForAppUpdate()
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleIncomingMediaIntent(intent)
+        if (intent.action == Intent.ACTION_VIEW && intent.data != null) {
+            prepareExternalStreamScript(intent)
+            dispatchPendingExternalStream()
+        }
     }
 
     private fun requestRuntimePermissions() {
@@ -151,7 +162,8 @@ class MainActivity : AppCompatActivity() {
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
-                handleIncomingMediaIntent(intent)
+                pageReady = true
+                dispatchPendingExternalStream()
             }
         }
 
@@ -205,11 +217,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     /* ================= EXTERNAL MEDIA ("OPEN WITH") & LOOPBACK HTTP STREAMER ================= */
-    private fun handleIncomingMediaIntent(incoming: Intent?) {
-        val srcIntent = incoming ?: return
-        if (srcIntent.action != Intent.ACTION_VIEW) return
+    private fun prepareExternalStreamScript(srcIntent: Intent) {
         val uri = srcIntent.data ?: return
-
         try {
             contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
         } catch (_: Exception) { }
@@ -227,8 +236,22 @@ class MainActivity : AppCompatActivity() {
 
         val jsName = JSONObject.quote(fileName)
         val jsMime = JSONObject.quote(mime)
+        pendingExternalCall = "if (window.playExternalStream) { window.playExternalStream('$streamUrl', $jsName, $jsMime); }"
+    }
+
+    private fun dispatchPendingExternalStream() {
+        val js = pendingExternalCall ?: return
+        if (!pageReady) return
         webView.post {
-            webView.evaluateJavascript("window.playExternalStream('$streamUrl', $jsName, $jsMime);", null)
+            webView.evaluateJavascript(
+                """
+                if (window.playExternalStream) {
+                  $js
+                }
+                """.trimIndent()
+            ) { result ->
+                if (result != null) pendingExternalCall = null
+            }
         }
     }
 
@@ -354,7 +377,7 @@ class MainActivity : AppCompatActivity() {
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !isInPipMode) {
-            webView.evaluateJavascript("Boolean(window.isVideoMode && window.videoPlayer && !window.videoPlayer.paused)") { res ->
+            webView.evaluateJavascript("Boolean((window.isVideoMode || isVideoMode) && window.videoPlayer && !window.videoPlayer.paused)") { res ->
                 if (res == "true") {
                     launchPipIfPossible()
                 }
@@ -375,7 +398,7 @@ class MainActivity : AppCompatActivity() {
         webView.evaluateJavascript(
             """
             window.onNativePiPChanged && window.onNativePiPChanged($pipFlag);
-            if (window.isVideoMode && window.videoPlayer) {
+            if ((window.isVideoMode || isVideoMode) && window.videoPlayer) {
               var vb = document.getElementById('videoBox');
               if (vb) vb.style.display = 'block';
               var dv = document.getElementById('discVisual');
@@ -402,10 +425,11 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         webView.onResume()
         webView.resumeTimers()
-        if (isInPipMode.not()) {
+        dispatchPendingExternalStream()
+        if (!isInPipMode) {
             webView.evaluateJavascript(
                 """
-                if (window.isVideoMode && window.videoPlayer) {
+                if ((window.isVideoMode || isVideoMode) && window.videoPlayer) {
                   var vb = document.getElementById('videoBox');
                   if (vb) vb.style.display = 'block';
                   window.videoPlayer.muted = false;
@@ -495,7 +519,9 @@ class MainActivity : AppCompatActivity() {
                     putExtra("artist", artist)
                     putExtra("isPlaying", isPlaying)
                 }
-                startService(svcIntent)
+                try {
+                    startService(svcIntent)
+                } catch (_: Exception) { }
             }
         }
     }
