@@ -18,6 +18,7 @@ import android.util.Rational
 import android.view.WindowManager
 import android.webkit.*
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -60,14 +61,12 @@ class MainActivity : AppCompatActivity() {
         val data = result.data!!
         val uris = mutableListOf<Uri>()
 
-        // 1. Multiple files selected via long-press (clipData)
         val clipData = data.clipData
         if (clipData != null) {
             for (i in 0 until clipData.itemCount) {
                 clipData.getItemAt(i)?.uri?.let { uris.add(it) }
             }
         } else if (data.data != null) {
-            // 2. Single file selected
             uris.add(data.data!!)
         }
 
@@ -203,9 +202,7 @@ class MainActivity : AppCompatActivity() {
                 fileUploadCallback?.onReceiveValue(null)
                 fileUploadCallback = filePathCallback
 
-                val allowMultiple = fileChooserParams?.mode == FileChooserParams.MODE_OPEN_MULTIPLE
                 val acceptTypes = fileChooserParams?.acceptTypes?.filter { it.isNotBlank() }?.toTypedArray()
-
                 val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
                     type = "*/*"
@@ -214,10 +211,10 @@ class MainActivity : AppCompatActivity() {
                     } else {
                         putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("audio/*", "video/*", "image/*", "*/*"))
                     }
-                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, allowMultiple || true)
+                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
                 }
                 try {
-                    fileChooserLauncher.launch(Intent.createChooser(intent, "Select Audio/Video Files"))
+                    fileChooserLauncher.launch(Intent.createChooser(intent, "Select Files"))
                 } catch (_: Exception) {
                     fileUploadCallback = null
                     return false
@@ -225,6 +222,21 @@ class MainActivity : AppCompatActivity() {
                 return true
             }
         }
+
+        // Modern Android Edge-Swipe Back Handler (navigates back inside pages instead of closing app)
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                webView.evaluateJavascript("(function(){ return (typeof window.handleNativeBack === 'function' && window.handleNativeBack()) ? '1' : '0'; })()") { handled ->
+                    if (handled != null && handled.contains("1")) {
+                        // Handled inside WebView page/modal navigation
+                    } else if (webView.canGoBack()) {
+                        webView.goBack()
+                    } else {
+                        moveTaskToBack(true)
+                    }
+                }
+            }
+        })
 
         handleIncomingIntent(intent)
         webView.loadUrl("https://bala11krishna.github.io/VIBE/")
@@ -564,10 +576,5 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         try { localServer?.close() } catch (_: Exception) {}
         super.onDestroy()
-    }
-
-    @Deprecated("Deprecated in Java")
-    override fun onBackPressed() {
-        if (webView.canGoBack()) webView.goBack() else moveTaskToBack(true)
     }
 }
