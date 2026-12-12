@@ -415,7 +415,7 @@ class MainActivity : AppCompatActivity() {
             } catch (_: Exception) {
                 isEnteringPip = false
             }
-            mainHandler.postDelayed({ isEnteringPip = false }, 1500)
+            mainHandler.postDelayed({ isEnteringPip = false }, 1600)
         }
     }
 
@@ -432,28 +432,16 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    override fun onPictureInPictureModeChanged(
-        isInPictureInPictureMode: Boolean,
-        newConfig: Configuration
-    ) {
-        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
-        isInPipMode = isInPictureInPictureMode
-        if (isInPictureInPictureMode) {
-            isEnteringPip = false
-        }
-        try {
-            webView.onResume()
-            webView.resumeTimers()
-        } catch (_: Exception) { }
-
-        val pipFlag = if (isInPictureInPictureMode) "true" else "false"
-        val classCmd = if (isInPictureInPictureMode) {
+    private fun applyVideoStateAfterTransition(inPip: Boolean) {
+        val pipFlag = if (inPip) "true" else "false"
+        val classCmd = if (inPip) {
             "document.body.classList.add('in-system-pip');"
         } else {
             "document.body.classList.remove('in-system-pip');"
         }
-
         try {
+            webView.onResume()
+            webView.resumeTimers()
             webView.evaluateJavascript(
                 """
                 $classCmd
@@ -480,6 +468,21 @@ class MainActivity : AppCompatActivity() {
         } catch (_: Exception) { }
     }
 
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        isInPipMode = isInPictureInPictureMode
+        if (isInPictureInPictureMode) {
+            isEnteringPip = false
+        }
+        applyVideoStateAfterTransition(isInPictureInPictureMode)
+        mainHandler.postDelayed({
+            applyVideoStateAfterTransition(isInPipMode)
+        }, 250)
+    }
+
     override fun onPause() {
         super.onPause()
         try {
@@ -494,26 +497,11 @@ class MainActivity : AppCompatActivity() {
             webView.resumeTimers()
             dispatchPendingExternalStream()
             if (!isInPipMode) {
-                webView.evaluateJavascript(
-                    """
-                    document.body.classList.remove('in-system-pip');
-                    if ((window.isVideoMode || isVideoMode) && window.videoPlayer && window.videoPlayer.src) {
-                      var vb = document.getElementById('videoBox');
-                      if (vb) {
-                        vb.style.display = 'block';
-                        vb.style.visibility = 'visible';
-                      }
-                      var dv = document.getElementById('discVisual');
-                      if (dv) dv.style.display = 'none';
-                      window.videoPlayer.muted = false;
-                      window.videoPlayer.volume = 1.0;
-                      if (window.videoPlayer.paused) {
-                        window.videoPlayer.play().catch(function(){});
-                      }
+                mainHandler.postDelayed({
+                    if (!isInPipMode) {
+                        applyVideoStateAfterTransition(false)
                     }
-                    """.trimIndent(),
-                    null
-                )
+                }, 150)
             }
         } catch (_: Exception) { }
     }
