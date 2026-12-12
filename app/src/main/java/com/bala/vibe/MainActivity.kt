@@ -10,6 +10,8 @@ import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.OpenableColumns
 import android.util.Rational
 import android.view.View
@@ -49,8 +51,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var webView: WebView
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private var isInPipMode = false
+    private var isEnteringPip = false
     private var pageReady = false
     private var pendingExternalScript: String? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     private var streamServerSocket: ServerSocket? = null
     private var streamPort: Int = 0
@@ -379,21 +383,25 @@ class MainActivity : AppCompatActivity() {
 
     /* ================= SYSTEM PICTURE-IN-PICTURE ================= */
     private fun launchPipIfPossible() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !isInPipMode) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !isInPipMode && !isEnteringPip) {
+            isEnteringPip = true
             val params = PictureInPictureParams.Builder()
                 .setAspectRatio(Rational(16, 9))
                 .build()
             try {
                 enterPictureInPictureMode(params)
-            } catch (_: Exception) { }
+            } catch (_: Exception) {
+                isEnteringPip = false
+            }
+            mainHandler.postDelayed({ isEnteringPip = false }, 1200)
         }
     }
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !isInPipMode) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !isInPipMode && !isEnteringPip) {
             try {
-                webView.evaluateJavascript("Boolean(window.isVideoMode && window.videoPlayer && window.videoPlayer.src)") { res ->
+                webView.evaluateJavascript("Boolean((window.isVideoMode || isVideoMode) && window.videoPlayer && window.videoPlayer.src)") { res ->
                     if (res == "true") {
                         launchPipIfPossible()
                     }
@@ -408,6 +416,9 @@ class MainActivity : AppCompatActivity() {
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         isInPipMode = isInPictureInPictureMode
+        if (isInPictureInPictureMode) {
+            isEnteringPip = false
+        }
         try {
             webView.onResume()
             webView.resumeTimers()
@@ -427,7 +438,7 @@ class MainActivity : AppCompatActivity() {
                 if (typeof window.onNativePiPChanged === 'function') {
                   window.onNativePiPChanged($pipFlag);
                 }
-                if (window.isVideoMode && window.videoPlayer) {
+                if ((window.isVideoMode || isVideoMode) && window.videoPlayer) {
                   var vb = document.getElementById('videoBox');
                   if (vb) {
                     vb.style.display = 'block';
