@@ -106,7 +106,7 @@ class MainActivity : AppCompatActivity() {
         setupBackNavigation()
 
         try {
-            startService(Intent(this, MediaPlaybackService::class.java))
+            ContextCompat.startForegroundService(this, Intent(this, MediaPlaybackService::class.java))
         } catch (_: Exception) { }
 
         prepareExternalStreamScript(intent)
@@ -586,7 +586,7 @@ class MainActivity : AppCompatActivity() {
                         putExtra("artist", artist)
                         putExtra("isPlaying", isPlaying)
                     }
-                    startService(svcIntent)
+                    ContextCompat.startForegroundService(this@MainActivity, svcIntent)
                 } catch (_: Exception) { }
             }
         }
