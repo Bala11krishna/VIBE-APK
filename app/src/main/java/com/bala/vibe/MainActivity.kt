@@ -205,22 +205,20 @@ class MainActivity : AppCompatActivity() {
                 filePathCallback?.onReceiveValue(null)
                 filePathCallback = callback
 
-                val acceptTypes = fileChooserParams?.acceptTypes?.filter { it.isNotBlank() }?.toTypedArray()
-                val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
-                    addCategory(Intent.CATEGORY_OPENABLE)
-                    type = if (!acceptTypes.isNullOrEmpty() && acceptTypes.size == 1) acceptTypes[0] else "*/*"
-                    if (!acceptTypes.isNullOrEmpty() && acceptTypes.size > 1) {
-                        putExtra(Intent.EXTRA_MIME_TYPES, acceptTypes)
-                    }
-                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-                }
-                return try {
-                    fileChooserLauncher.launch(Intent.createChooser(intent, "Select Media"))
-                    true
-                } catch (_: Exception) {
-                    filePathCallback = null
-                    false
-                }
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+    addCategory(Intent.CATEGORY_OPENABLE)
+    type = "*/*"
+    putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("*/*"))
+    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+}
+return try {
+    fileChooserLauncher.launch(Intent.createChooser(intent, "Select File"))
+    true
+} catch (_: Exception) {
+    filePathCallback = null
+    false
+}
+
             }
         }
     }
