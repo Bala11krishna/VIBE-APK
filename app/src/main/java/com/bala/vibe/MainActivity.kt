@@ -582,6 +582,7 @@ class MainActivity : AppCompatActivity() {
                 try {
                     webView.resumeTimers()
                     val svcIntent = Intent(this@MainActivity, MediaPlaybackService::class.java).apply {
+                        action = MediaPlaybackService.ACTION_UPDATE
                         putExtra("title", title)
                         putExtra("artist", artist)
                         putExtra("isPlaying", isPlaying)
