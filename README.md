@@ -17,9 +17,10 @@
 ## 2. Repository 1: `VIBE` (Modular Web UI & Player Logic)
 * **Live URL:** `https://bala11krishna.github.io/VIBE/`
 * **Files in `VIBE`:**
-  1. **`index.html` (~245 lines):** Clean semantic layout containing top bar, search bar (`#searchInput`), repo filter chips (`#repoFilterChips`), player stage (dot-wave & floating-notes disc `#discVisual` with `#discSpinner` and `#discLogoImg`, video box `#videoBox` with `#videoPlayer`, synced lyrics box `#lyricsWrapper` + 2-row bottom control deck `.lyrics-deck`), Add/Upload view (`#view-add`), Library & Storage view (`#view-library`), persistent bottom mini-player (`#bottomMiniPlayer`), and 5 modals (`#songOptionsModal`, `#songDetailsModal`, `#lyricsSearchModal`, `#sleepModal`, `#settingsModal` including auto-coupled 8D inputs `#d8SpeedBox` & `#d8DepthBox`). Loads `style.css?v=5` and `app.js?v=5`.
-  2. **`style.css` (~235 lines):** Complete responsive dark-slate styling, dynamic CSS variables (`--accent`, `--accent-soft`, `--accent-glow`, `--bg`), beat-reactive CSS variables (`--pulse-scale`, `--pulse-spread`, `--ring-scale`, `--ring-spin`), borderless `.disc` stage with fixed green `#discLogoImg` (`2.5px solid #00E676`), `.floating-note` (`.n1`–`.n5`, `@keyframes noteFloat`), `.coupled-8d-grid` boxes, `.lyc-tag` badge styling, `.lyrics-deck` grid buttons, `.bottom-mini-player` bar, and `body.in-system-pip` full-viewport video rules (`z-index: 999999`) with GPU frame acceleration (`transform: translateZ(0)`, `will-change: transform`, `backface-visibility: hidden`).
-  3. **`app.js` (~710 lines):** Complete application logic featuring:
+  1. **`index.html`:** Clean semantic layout containing top bar, search bar (`#searchInput`), repo filter chips (`#repoFilterChips`), player stage (dot-wave & floating-notes disc `#discVisual` with `#discSpinner` and `#discLogoImg`, video box `#videoBox` with `#videoPlayer`, synced lyrics box `#lyricsWrapper` + 2-row bottom control deck `.lyrics-deck`), Add/Upload view (`#view-add`), Library & Storage view (`#view-library`), persistent bottom mini-player (`#bottomMiniPlayer`), and 5 modals (`#songOptionsModal`, `#songDetailsModal`, `#lyricsSearchModal`, `#sleepModal`, `#settingsModal` including auto-coupled 8D inputs `#d8SpeedBox` & `#d8DepthBox`).
+  2. **`style.css`:** Complete responsive dark-slate styling, dynamic CSS variables (`--accent`, `--accent-soft`, `--accent-glow`, `--bg`), beat-reactive CSS variables (`--pulse-scale`, `--pulse-spread`, `--ring-scale`, `--ring-spin`), borderless `.disc` stage with fixed green `#discLogoImg` (`2.5px solid #00E676`), `.floating-note` (`.n1`–`.n5`, `@keyframes noteFloat`), `.coupled-8d-grid` boxes, `.lyc-tag` badge styling, `.lyrics-deck` grid buttons, `.bottom-mini-player` bar, and `body.in-system-pip` full-viewport video rules (`z-index: 999999`) with GPU frame acceleration (`transform: translateZ(0)`, `will-change: transform`, `backface-visibility: hidden`).
+  3. **`app.js`:** Complete application logic featuring:
+     * **Notification & Lock Screen Playback Bridge (`notifyNativePlaybackState`):** Sends `(title, sub, playing)` to `window.AndroidVibe.updatePlayback(...)` and updates `navigator.mediaSession.metadata` + `playbackState` whenever playback starts, pauses, switches tracks, or updates song metadata.
      * **Beat-Reactive Wave Dotted Ring & Fixed Center Logo (`applySavedLogo` / `getCurrentAccentColor` / `startDiscPulseLoop` / `mountFloatingNotes`):**
        * Hides `.disc-spikes` and mounts an SVG overlay (`.vibe-dynamic-ring-svg`) inside `#discSpinner` with concentric dotted rings (`.vibe-dot-wave`) and musical notes (`♪`, `♫`, `𝄞`) tinted by `--accent`, while keeping the center app logo (`#discLogoImg`) fixed in green (`#00E676`) unless overridden by `vibe_custom_logo` (`changeCustomLogo` / `resetCustomLogo`).
        * During playback (`startDiscPulseLoop`), combines Web Audio `AnalyserNode` frequency energy (with sine-wave fallback when CORS restricts analyser data) to animate a smooth inward/outward wave ripple (`dotScale` & `ringScale`) across `.vibe-dot-wave` circles and `ringSvg` without moving the center logo.
@@ -67,8 +68,8 @@
 
 * **Critical DOM IDs & Global JS Functions (Required by Android Bridge):**
   * **DOM Elements:** `#songTitle` (default `"No Song Selected"`), `#songSub`, `#playBtn`, `#nextBtn`, `#prevBtn`, `#videoPlayer`, `#videoBox`, `#discVisual`, `#lyricsWrapper`.
-  * **Global JS Variables/Functions:** `activeMedia`, `isVideoMode`, `togglePlay()`, `nextSong()`, `prevSong()`, `setPlayIcons(isPlaying)`, `playExternalStream(streamUrl, fileName, mimeType)`, `onNativePiPChanged(isInPip)`, and `handleNativeBack()`.
-  * *(Rule: Never rename or remove these IDs/functions, and keep `navigator.mediaSession` as metadata-only without competing `play`/`pause` handlers so it never conflicts with `MediaPlaybackService`.)*
+  * **Global JS Variables/Functions:** `activeMedia`, `isVideoMode`, `togglePlay()`, `nextSong()`, `prevSong()`, `setPlayIcons(isPlaying)`, `playExternalStream(streamUrl, fileName, mimeType)`, `onNativePiPChanged(isInPip)`, `handleNativeBack()`, and `notifyNativePlaybackState(forcePlaying)`.
+  * *(Rule: Never rename or remove these IDs/functions, and keep `navigator.mediaSession` metadata-only without competing `play`/`pause` handlers so it never conflicts with `MediaPlaybackService`.)*
 
 ---
 
@@ -99,33 +100,38 @@
    * **Native Multi-File Chooser (`onShowFileChooser` + `fileChooserLauncher`):** Sets `Intent.EXTRA_ALLOW_MULTIPLE = true` and parses `data.clipData` as well as single `data.data` URIs.
    * **Deferred "Open With" & Local Loopback HTTP Stream Server (`prepareExternalStreamScript` / `dispatchPendingExternalStream` / `ensureStreamServerStarted` / `handleStreamClient`):** Queues incoming `ACTION_VIEW` intents until `onPageFinished` (`pageReady = true`) and streams `ContentResolver.openFileDescriptor(uri, "r")` over `127.0.0.1` with `HTTP 206 Partial Content` and `Accept-Ranges: bytes` seeking support wrapped in `try/catch` guards.
    * **Debounced System Picture-in-Picture (`launchPipIfPossible` / `onUserLeaveHint` / `onPictureInPictureModeChanged` / `applyVideoStateAfterTransition`):** Uses `isEnteringPip` (`1600ms` guard) to prevent double-triggering PiP, applies `.in-system-pip` and video resume both immediately and after `250ms` delay, and restores video state on `onResume()`.
-   * **Media Service Callback Binding (`bindMediaServiceActions`):** Connects `MediaPlaybackService.onMediaAction` (`play`, `pause`, `toggle`, `next`, `prev`) to WebView player controls.
+   * **Media Service Callback Binding (`bindMediaServiceActions`):** Connects `MediaPlaybackService.onMediaAction` (`play`, `pause`, `toggle`, `next`, `prev`) to WebView player controls (`togglePlay()`, `nextSong()`, `prevSong()`).
    * **Predictive Edge-Swipe Back (`OnBackPressedDispatcher`):** Calls `window.handleNativeBack()` in JS first; falls back to `webView.goBack()` or `moveTaskToBack(true)` only when on the Home root screen.
    * **In-App Auto-Updater (`checkForAppUpdate`):** Checks `https://api.github.com/repos/Bala11krishna/VIBE-APK/releases/latest`, downloads `VIBE-update.apk` to `cacheDir`, and installs via `FileProvider`.
-   * **JS Bridge (`VibeBridge`):** Exposes `updatePlayback(...)` and `enterPiP()`.
+   * **JS Bridge (`VibeBridge`):** Exposes `updatePlayback(title, artist, isPlaying)` (which sets `action = MediaPlaybackService.ACTION_UPDATE` and starts the foreground service via `ContextCompat.startForegroundService`) and `enterPiP()`.
 3. **`app/src/main/java/com/bala/vibe/MediaPlaybackService.kt`:**
-   * Foreground media service (`vibe_media_channel`, `NOTIF_ID = 101`) holding `PARTIAL_WAKE_LOCK` (`VIBE::PlaybackWakeLock`) during playback, handling call auto-pause/auto-resume via `TelephonyCallback` / `PhoneStateListener` (without calling `AudioManager.requestAudioFocus`), and managing `MediaSessionCompat` + `MediaStyle` notification controls (`Prev`, `Play/Pause`, `Next`).
+   * Foreground media service (`vibe_media_channel`, `NOTIF_ID = 101`) holding `PARTIAL_WAKE_LOCK` (`VIBE::PlaybackWakeLock`) during playback, handling call auto-pause/auto-resume via `TelephonyCallback` / `PhoneStateListener` (without calling `AudioManager.requestAudioFocus`), and managing `MediaSessionCompat` + `MediaStyle` notification controls (`Prev`, `Play/Pause`, `Next`) when `ACTION_UPDATE` arrives.
 
 ---
 
-## 4. Quick Regression & Troubleshooting Playbook (Do Not Break These!)
-If any future update re-introduces a past issue, fix it immediately using this exact checklist:
+## 4. Quick Regression & Troubleshooting Playbook (Instant Fix Guide)
+If any future update re-introduces a past issue, fix it immediately using this exact checklist without asking the user for details:
 
-1. **PiP Shows Full App UI Instead of Video Only:**
+1. **Notification Drawer & Lock Screen Controls Missing (`Prev`, `Play/Pause`, `Next` not showing):**
+   * In `MainActivity.kt` (`VibeBridge.updatePlayback`), verify `svcIntent` sets `action = MediaPlaybackService.ACTION_UPDATE`, includes extras `"title"`, `"artist"`, `"isPlaying"`, and starts via `ContextCompat.startForegroundService(this@MainActivity, svcIntent)`.
+   * In `MediaPlaybackService.kt` (`onStartCommand`), verify `when (act)` matches `ACTION_UPDATE` and calls `updateNotification(...)` + `startForeground(NOTIF_ID, notification)`.
+   * In `VIBE/app.js`, verify `notifyNativePlaybackState(...)` calls `window.AndroidVibe.updatePlayback(title, sub, playing)` on `playAtIndex`, `playExternalStream`, `saveSongDetails`, and `setPlayIcons`.
+   * On the phone, verify **Settings → Apps → VIBE → Notifications** has **Allow notifications**, **Lock screen**, **Banner**, and the **VIBE Playback** channel (`Notification Drawer, Lock screen, Ringtone`) enabled.
+2. **PiP Shows Full App UI Instead of Video Only:**
    * Verify `style.css` still has `body.in-system-pip` hiding `.topbar, .bottom-nav, .bottom-mini-player, .disc-wrap, #lyricsWrapper` with `!important` and forcing `#videoBox` + `#videoPlayer` to `100vw x 100vh` (`z-index: 999999`) with `transform: translateZ(0); will-change: transform; backface-visibility: hidden;`.
    * Verify `onPictureInPictureModeChanged` in `MainActivity.kt` toggles `document.body.classList.add('in-system-pip')` / `remove('in-system-pip')`.
-2. **Video Pauses/Freezes When Clicking `⧉ PiP` or Home, or Restarts from `0:00` / Home on Return:**
+3. **Video Pauses/Freezes When Clicking `⧉ PiP` or Home, or Restarts from `0:00` / Home on Return:**
    * Keep `uiMode` in `AndroidManifest.xml` `<activity android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|uiMode">`.
    * Keep `isEnteringPip` debounce in `MainActivity.kt` so `launchPipIfPossible()` and `onUserLeaveHint()` do not double-trigger PiP.
    * Keep `applyVideoStateAfterTransition` (`immediate + 250ms` delay) and never call `webView.loadUrl(...)` or `switchTab('home')` inside PiP transitions or `onResume`.
    * Keep `savedPipVideoTime` restore logic in `window.onNativePiPChanged` and `keepExistingSrc` protection in `setupMediaMode`.
-3. **"Open With" from File Manager Closes App After 1ms or Has No Audio:**
+4. **"Open With" from File Manager Closes App After 1ms or Has No Audio:**
    * Keep `prepareExternalStreamScript`, `resolveDisplayName`, `ensureStreamServerStarted`, and `handleStreamClient` wrapped in `try/catch` inside `MainActivity.kt`.
    * Keep `pendingExternalScript` queued until `pageReady == true` so `playExternalStream` runs after Web UI is ready.
    * In `app.js`, keep `allowAudioGraph = false` for external File Manager streams (`playExternalStream`) and keep `videoEl.muted = false; videoEl.volume = 1.0;`.
-4. **Center Logo or Dot-Wave Ring Regresses:**
+5. **Center Logo or Dot-Wave Ring Regresses:**
    * Keep `.disc-spikes { display: none !important; }` and borderless `.disc` in `style.css`, keep `#discLogoImg` fixed green (`2.5px solid #00E676`) unless `vibe_custom_logo` is set, and keep `.vibe-dot-wave` ripple logic in `startDiscPulseLoop()`.
-5. **Maintenance Rules & Future Android Compatibility:**
+6. **Maintenance Rules & Future Android Compatibility:**
    * Both repos use `logo.png` (`VIBE/logo.png` for inside UI, `VIBE-APK/logo.png` for external app icon).
    * Name new music repos with a music keyword (`song`, `music`, `audio`, `track`, `mp3`, `playlist`, `album`, `media`, `hit`, `telugu`, `hindi`, or `vibe-songs`) so `isSongRelatedRepo` auto-detects them.
    * Never call `AudioManager.requestAudioFocus(...)` inside `MediaPlaybackService.kt`, keep `retention-days: 1` on `actions/upload-artifact`, and add `ViewCompat.setOnApplyWindowInsetsListener` in `MainActivity.kt` if targeting Android 15+ (`targetSdk 35+`) later.
