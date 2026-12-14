@@ -15,6 +15,8 @@ import android.os.Looper
 import android.provider.OpenableColumns
 import android.util.Rational
 import android.view.View
+import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
@@ -206,19 +208,18 @@ class MainActivity : AppCompatActivity() {
                 filePathCallback = callback
 
                 val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-    addCategory(Intent.CATEGORY_OPENABLE)
-    type = "*/*"
-    putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("*/*"))
-    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-}
-return try {
-    fileChooserLauncher.launch(Intent.createChooser(intent, "Select File"))
-    true
-} catch (_: Exception) {
-    filePathCallback = null
-    false
-}
-
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                    putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("*/*"))
+                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                }
+                return try {
+                    fileChooserLauncher.launch(Intent.createChooser(intent, "Select File"))
+                    true
+                } catch (_: Exception) {
+                    filePathCallback = null
+                    false
+                }
             }
         }
     }
@@ -474,6 +475,7 @@ return try {
         isInPipMode = isInPictureInPictureMode
         if (isInPictureInPictureMode) {
             isEnteringPip = false
+            setSystemStatusBarHidden(false)
         }
         applyVideoStateAfterTransition(isInPictureInPictureMode)
         mainHandler.postDelayed({
@@ -508,6 +510,33 @@ return try {
         MediaPlaybackService.onMediaAction = null
         try { streamServerSocket?.close() } catch (_: Exception) { }
         super.onDestroy()
+    }
+
+    /* ================= STATUS BAR VISIBILITY FOR VIDEO HUD ================= */
+    private fun setSystemStatusBarHidden(hidden: Boolean) {
+        runOnUiThread {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    val controller = window.insetsController
+                    if (controller != null) {
+                        if (hidden) {
+                            controller.hide(WindowInsets.Type.statusBars())
+                            controller.systemBarsBehavior =
+                                WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                        } else {
+                            controller.show(WindowInsets.Type.statusBars())
+                        }
+                        return@runOnUiThread
+                    }
+                }
+                @Suppress("DEPRECATION")
+                if (hidden) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+                }
+            } catch (_: Exception) { }
+        }
     }
 
     /* ================= IN-APP AUTO-UPDATER ================= */
@@ -572,6 +601,11 @@ return try {
             runOnUiThread {
                 launchPipIfPossible()
             }
+        }
+
+        @JavascriptInterface
+        fun setVideoHudVisible(visible: Boolean) {
+            setSystemStatusBarHidden(visible)
         }
 
         @JavascriptInterface
