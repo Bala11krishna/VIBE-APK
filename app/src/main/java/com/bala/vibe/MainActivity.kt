@@ -50,6 +50,8 @@ import java.util.concurrent.ConcurrentHashMap
 
 class MainActivity : AppCompatActivity() {
 
+    private data class StreamEntry(val uri: Uri, val mime: String, val fileName: String)
+
     private lateinit var webView: WebView
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private var isInPipMode = false
@@ -60,7 +62,7 @@ class MainActivity : AppCompatActivity() {
 
     private var streamServerSocket: ServerSocket? = null
     private var streamPort: Int = 0
-    private val uriRegistry = ConcurrentHashMap<String, Pair<Uri, String>>()
+    private val uriRegistry = ConcurrentHashMap<String, StreamEntry>()
 
     private val fileChooserLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -241,6 +243,27 @@ class MainActivity : AppCompatActivity() {
     }
 
     /* ================= EXTERNAL MEDIA ("OPEN WITH") & LOOPBACK HTTP STREAMER ================= */
+    private fun resolveMimeType(rawMime: String?, fileName: String): String {
+        val ext = fileName.substringAfterLast('.', "").lowercase()
+        val cleaned = (rawMime ?: "").trim().lowercase()
+        if (cleaned.isBlank() || cleaned == "*/*" || cleaned == "application/octet-stream") {
+            return when (ext) {
+                "mp3" -> "audio/mpeg"
+                "m4a" -> "audio/mp4"
+                "wav" -> "audio/wav"
+                "ogg" -> "audio/ogg"
+                "aac" -> "audio/aac"
+                "flac" -> "audio/flac"
+                "mp4", "m4v" -> "video/mp4"
+                "mkv" -> "video/x-matroska"
+                "webm" -> "video/webm"
+                "3gp" -> "video/3gpp"
+                else -> "application/octet-stream"
+            }
+        }
+        return rawMime!!.trim()
+    }
+
     private fun prepareExternalStreamScript(srcIntent: Intent?) {
         if (srcIntent == null || srcIntent.action != Intent.ACTION_VIEW) return
         try {
@@ -249,13 +272,13 @@ class MainActivity : AppCompatActivity() {
                 contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             } catch (_: Exception) { }
 
-            val mime = srcIntent.type ?: contentResolver.getType(uri) ?: "video/*"
             val fileName = resolveDisplayName(uri) ?: "external_media"
+            val mime = resolveMimeType(srcIntent.type ?: contentResolver.getType(uri), fileName)
             ensureStreamServerStarted()
             if (streamPort <= 0) return
 
             val tokenId = UUID.randomUUID().toString()
-            uriRegistry[tokenId] = Pair(uri, mime)
+            uriRegistry[tokenId] = StreamEntry(uri, mime, fileName)
 
             val encodedName = Uri.encode(fileName)
             val encodedMime = Uri.encode(mime)
@@ -329,10 +352,11 @@ class MainActivity : AppCompatActivity() {
                 val parts = reqLine.split(" ")
                 if (parts.size < 2) return
 
+                val method = parts[0].uppercase()
                 val pathSegs = Uri.parse("http://127.0.0.1" + parts[1]).pathSegments
                 val tokenId = pathSegs.lastOrNull() ?: return
                 val entry = uriRegistry[tokenId] ?: return
-                val (contentUri, mimeType) = entry
+                val mimeType = resolveMimeType(entry.mime, entry.fileName)
 
                 var rangeHeader: String? = null
                 while (true) {
@@ -343,7 +367,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
 
-                val pfd = contentResolver.openFileDescriptor(contentUri, "r") ?: return
+                val pfd = contentResolver.openFileDescriptor(entry.uri, "r") ?: return
                 pfd.use { fd ->
                     val totalSize = fd.statSize
                     var startByte = 0L
@@ -376,6 +400,10 @@ class MainActivity : AppCompatActivity() {
                     if (contentLength >= 0) sb.append("Content-Length: $contentLength\r\n")
                     sb.append("Connection: close\r\n\r\n")
                     out.write(sb.toString().toByteArray(Charsets.UTF_8))
+                    if (method == "HEAD") {
+                        out.flush()
+                        return
+                    }
 
                     FileInputStream(fd.fileDescriptor).use { fis ->
                         if (startByte > 0 && totalSize > 0) {
